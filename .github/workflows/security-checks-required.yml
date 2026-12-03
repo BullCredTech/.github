@@ -166,11 +166,17 @@ jobs:
       - name: Listar supressões adicionadas neste PR
         if: needs.prepare.outputs.config_ok == 'true' && needs.prepare.outputs.docs_only != 'true' && !contains(needs.prepare.outputs.skip, 'semgrep')
         run: bash .org-security/security-checks/scripts/suppressions.sh "$BASE_SHA" "$HEAD_SHA"
+      # O `semgrep ci` usa a baseline direto como merge-base. Com a ponta da base, um PR atrasado é cobrado
+      # pelo que a base mudou depois que ele saiu (arquivos que o PR nem tocou).
+      - name: Baseline do semgrep (merge-base do PR)
+        id: baseline
+        if: needs.prepare.outputs.config_ok == 'true' && needs.prepare.outputs.docs_only != 'true' && !contains(needs.prepare.outputs.skip, 'semgrep')
+        run: bash .org-security/security-checks/scripts/baseline.sh . "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
       - name: semgrep ci
         if: needs.prepare.outputs.config_ok == 'true' && needs.prepare.outputs.docs_only != 'true' && !contains(needs.prepare.outputs.skip, 'semgrep')
         uses: docker://semgrep/semgrep@sha256:9349edbadf90c3f3c0c3f55867625354e89680e6fa10d9034042af52fdb0e0d0
         env:
-          SEMGREP_BASELINE_REF: ${{ env.BASE_SHA }}
+          SEMGREP_BASELINE_REF: ${{ steps.baseline.outputs.sha }}
         with:
           # semgrep_extra já vem validado pelo config.sh (só `--config p/...` ou `--config r/...`).
           # --exclude: o diretório .org-security (scripts centrais) não é código do repo e não é rastreado pelo git.

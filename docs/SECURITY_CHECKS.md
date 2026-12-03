@@ -19,6 +19,10 @@ O workflow roda nos eventos `pull_request` e `merge_group`, e tem um job de prep
 
 Todas as `uses:` do workflow são fixadas por SHA de commit. Valores dinâmicos entram nos scripts só por variáveis de ambiente.
 
+**"Problema novo" no Semgrep é medido a partir do ponto onde o PR saiu da branch de destino** (o merge-base, calculado por `baseline.sh`), não da ponta dela. O `semgrep ci` usa a baseline que recebe direto como merge-base: com a ponta da base, um PR atrasado era cobrado pelo que a base mudou depois que ele saiu. Exemplo: a base apaga um workflow com `uses:` por tag, o PR ainda tem a versão antiga, e o Semgrep acusava as tags como se o PR as tivesse adicionado. Se o merge-base não pode ser calculado, o job reprova em vez de escanear sem baseline.
+
+Re-rodar o check de um PR reusa o commit e a base do evento original: não atualiza a base. Para escanear de novo contra a base atual, é preciso um evento novo (push no PR, rebase, ou fechar e reabrir o PR).
+
 `.org-security` é um **nome reservado na raiz do repo**: o workflow usa esse diretório para os próprios scripts e o exclui dos scans. Um PR que rastreia qualquer coisa com esse nome (diretório, arquivo, link ou submódulo) reprova o job `org-security / prepare`; renomeie o caminho.
 
 ## 2. PR só de documentação
