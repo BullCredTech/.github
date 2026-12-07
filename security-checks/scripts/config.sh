@@ -67,10 +67,10 @@ lic_desc=$(q '((.license // {}) | keys - ["extra_allowed","exceptions","python"]
   || erro "license.python: version precisa ser texto entre aspas, como \"3.10\" (sem aspas o YAML lê 3.1)"
 [ "$(q '.license.exceptions == null or ((.license.exceptions | tag) == "!!seq" and ([.license.exceptions[] | select(tag != "!!map")] | length == 0))')" = "true" ] \
   || erro "license.exceptions precisa ser uma lista de itens"
-[ "$(q '[(.license.exceptions // [])[] | ((keys - ["package","version","reason"]) | length)] | map(select(. > 0)) | length')" = "0" ] \
+[ "$(q '[(.license.exceptions // [])[] | ((keys - ["ecosystem","package","version","license","reason"]) | length)] | map(select(. > 0)) | length')" = "0" ] \
   || erro "chave desconhecida em license.exceptions"
-[ "$(q '[(.license.exceptions // [])[] | (.package, .reason) | select(tag != "!!str")] | length')" = "0" ] \
-  || erro "license.exceptions: todo item precisa de package e reason (texto)"
+[ "$(q '[(.license.exceptions // [])[] | (.ecosystem, .package, .license, .reason) | select(tag != "!!str")] | length')" = "0" ] \
+  || erro "license.exceptions: todo item precisa de ecosystem, package, license e reason (texto)"
 [ "$(q '[(.license.exceptions // [])[] | .version | select(tag != "!!str")] | length')" = "0" ] \
   || erro "license.exceptions: version precisa ser texto entre aspas, como \"0.0.1\""
 sg_desc=$(q '((.semgrep // {}) | keys - ["extra_configs"]) | join(",")')
@@ -104,20 +104,33 @@ for ((i = 0; i < n; i++)); do
   lic_py+=("$p=$v")
 done
 
-# license.exceptions: libera UM pacote numa versão exata, qualquer que seja a licença (menos as NEGADAS do licenses.py).
+# license.exceptions: libera UM pacote numa versão exata e com a licença declarada exata (as que o licenses.py
+# nunca libera, opacas, NEGADAS e não comerciais, continuam reprovando).
 n=$(q '(.license.exceptions // []) | length')
 vistos="|"
 for ((i = 0; i < n; i++)); do
+  e=$(q ".license.exceptions[$i].ecosystem")
   p=$(q ".license.exceptions[$i].package")
   v=$(q ".license.exceptions[$i].version")
+  l=$(q ".license.exceptions[$i].license")
   r=$(q ".license.exceptions[$i].reason")
-  [[ "$p" =~ ^(@[a-z0-9][a-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$ && ${#p} -le 214 ]] \
-    || erro "license.exceptions: package inválido: '$p'"
+  case "$e" in
+    npm) re_p='^(@[a-z0-9][a-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$' ;;
+    pypi) re_p='^[A-Za-z0-9][A-Za-z0-9._-]*$' ;;
+    *) erro "license.exceptions: ecosystem precisa ser npm ou pypi: '$e'" ;;
+  esac
+  [[ "$p" =~ $re_p && ${#p} -le 214 ]] || erro "license.exceptions: package inválido para $e: '$p'"
   [[ "$v" =~ ^[0-9][0-9A-Za-z.+-]*$ && ! "$v" =~ (^|\.)[xX](\.|$) && ${#v} -le 64 ]] \
     || erro "license.exceptions: version precisa ser exata (sem range nem curinga): '$v'"
+  l_min="$(printf '%s' "$l" | tr '[:upper:]' '[:lower:]')"
+  l_min="${l_min#"${l_min%%[![:space:]]*}"}"; l_min="${l_min%"${l_min##*[![:space:]]}"}"
+  case "$l_min" in
+    ''|unknown|n/a|none|*"see license"*|*"see licence"*) erro "license.exceptions: license vazio ou opaco em $p@$v: '$l'" ;;
+  esac
+  [ "${#l}" -le 200 ] || erro "license.exceptions: license longo demais em $p@$v"
   [ -n "${r//[[:space:]]/}" ] || erro "license.exceptions: reason vazio em $p@$v"
-  case "$vistos" in *"|$p@$v|"*) erro "license.exceptions: item repetido: $p@$v" ;; esac
-  vistos="$vistos$p@$v|"
+  case "$vistos" in *"|$e:$p@$v|"*) erro "license.exceptions: item repetido: $e $p@$v" ;; esac
+  vistos="$vistos$e:$p@$v|"
 done
 
 # semgrep.extra_configs: só regras do registro
@@ -146,7 +159,7 @@ license_extra=$(q '(.license.extra_allowed // []) | join(";")')
 # JSON numa linha só: o arquivo já não tem caractere de controle, e o motivo pode ter ';' ou '='.
 license_exceptions=""
 if [ "$(q '(.license.exceptions // []) | length')" != "0" ]; then
-  license_exceptions=$(yq -o=json -I=0 '[.license.exceptions[] | {"package": .package, "version": .version, "reason": .reason}]' "$f" 2>/dev/null) \
+  license_exceptions=$(yq -o=json -I=0 '[.license.exceptions[] | {"ecosystem": .ecosystem, "package": .package, "version": .version, "license": .license, "reason": .reason}]' "$f" 2>/dev/null) \
     || erro "não foi possível ler o YAML (license.exceptions)"
 fi
 license_python=""

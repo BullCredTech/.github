@@ -74,8 +74,10 @@ license:
     - MPL-2.0
     - CC-BY-4.0
   exceptions:
-    - package: jsonify
+    - ecosystem: npm
+      package: jsonify
       version: "0.0.1"
+      license: "Public Domain"
       reason: "Public Domain, via sanity > json-stable-stringify; código morto: só carrega se JSON não existir"
   python:
     - path: services/modelo
@@ -96,7 +98,7 @@ Regras de validação (arquivo inválido reprova os checks, com a causa na anota
 - nenhuma string ou chave pode conter caracteres de controle (quebras de linha, por exemplo);
 - `docs_paths`: lista de textos, cada um no formato `diretorio/**`, com um ou mais segmentos literais (`A-Z a-z 0-9 . _ -`) seguidos de `**`; sem `/` inicial e sem segmento `.` ou `..`. Padrões amplos como `**`, `*`, `**/*`, `*.js` ou `handbook/*` são recusados (o `.md` em qualquer lugar já é regra embutida);
 - `license.extra_allowed`: lista de identificadores SPDX (`A-Z a-z 0-9 . + -`, ou `LicenseRef-...`); sem `*`, vírgula, ponto e vírgula, espaço ou texto vazio;
-- `license.exceptions`: lista de itens com `package`, `version` e `reason`, os três obrigatórios e em texto. `package` é o nome exato do pacote npm (com escopo opcional, `@escopo/nome`, escopo em minúsculas) ou do PyPI, como aparece no log do check: começa com letra ou dígito e tem só `A-Z a-z 0-9 . _ -`, até 214 caracteres. `version` é a versão **exata**, **entre aspas** (sem aspas, o YAML lê `1.0` como número): começa com dígito e tem só `A-Z a-z 0-9 . + -`, sem segmento `x`/`X`. Range e curinga (`^1.0.0`, `~1.0`, `>=1`, `1.x`, `*`, `latest`, `1 || 2`) são recusados. `reason` não pode ser vazio nem só espaço. Cada par `package`+`version` aparece uma vez só. Seção 7;
+- `license.exceptions`: lista de itens com `ecosystem`, `package`, `version`, `license` e `reason`, os cinco obrigatórios e em texto. `ecosystem` é `npm` ou `pypi`. `package` é o nome exato do pacote, como aparece no log do check: começa com letra ou dígito e tem só `A-Z a-z 0-9 . _ -`, até 214 caracteres; só no `npm` pode ter escopo (`@escopo/nome`, escopo em minúsculas). `version` é a versão **exata**, **entre aspas** (sem aspas, o YAML lê `1.0` como número): começa com dígito e tem só `A-Z a-z 0-9 . + -`, sem segmento `x`/`X`. Range e curinga (`^1.0.0`, `~1.0`, `>=1`, `1.x`, `*`, `latest`, `1 || 2`) são recusados. `license` é a licença declarada pelo pacote, como aparece no log, até 200 caracteres; vazia, `UNKNOWN`, `n/a`, `none` ou `SEE LICENSE IN ...` são recusadas. `reason` não pode ser vazio nem só espaço. Cada trio `ecosystem`+`package`+`version` aparece uma vez só. Seção 7;
 - `license.python`: lista de itens com `path` e `version`, os dois obrigatórios. `path` é o diretório do projeto Python como aparece no resumo do job, relativo à raiz do repo (ou `.` para a própria raiz), com segmentos literais (`A-Z a-z 0-9 . _ -`), sem `/` inicial ou final, sem `*` e sem segmento `.` ou `..`; cada `path` aparece uma vez só. `version` vai **entre aspas** e vai de `"3.9"` a `"3.14"` (sem aspas, o YAML lê `3.10` como o número `3.1`). Seção 7;
 - `semgrep.extra_configs`: só regras do registro, no formato `p/...` ou `r/...`, com até 100 caracteres, sem `..` e sem barra no final (nada de opções ou caminhos locais);
 - `skip`: lista de itens com `check` (`semgrep`, `trivy` ou `license`) e `reason` com **pelo menos 10 caracteres que não sejam espaço**. **`gitleaks` não pode ser desligado.** Entradas repetidas são unificadas.
@@ -133,9 +135,15 @@ O job **não executa código do repo**: não roda `npm`/`yarn` com scripts, não
 
 **Como funciona.**
 
-- Vale no npm/yarn e no Python, para o pacote com nome **e** versão iguais aos da entrada. Outra versão do mesmo pacote é avaliada normalmente: quando o pacote sobe de versão, a exceção precisa ser revista. No npm, o pacote também precisa estar instalado no próprio caminho (`node_modules/<nome>`), como na exceção dos internos `@bull-*`. Go e Flutter não usam a lista.
-- Vale qualquer que seja a licença declarada, inclusive nenhuma, **menos** as famílias negadas (`GPL`, `AGPL`, `SSPL`, `BUSL`, `OSL`, `EUPL`, `CPAL`, com ou sem versão): um pacote dessas famílias continua reprovado mesmo listado, e a mensagem diz que a exceção não vale para ele.
-- Cada exceção aplicada sai no log como `::warning::`, com `pacote@versão`, a licença e o motivo, para ficar visível em todo run.
+- A entrada casa com o pacote do **mesmo ecossistema** (`npm` para npm/yarn, `pypi` para Python), com nome **e** versão iguais. Go e Flutter não usam a lista. Outra versão do mesmo pacote é avaliada normalmente: quando o pacote sobe de versão, a exceção precisa ser revista. No npm, o pacote também precisa estar instalado no próprio caminho (`node_modules/<nome>`, em qualquer profundidade), como na exceção dos internos `@bull-*`.
+- A licença declarada pelo pacote precisa ser a do campo `license`, comparada pela mesma normalização do check (`MIT License` e `MIT` são iguais; maiúsculas não importam; `AND`/`OR` e parênteses contam). Assim quem revisa o PR da exceção vê por escrito qual licença está liberando, e a exceção para de valer se o pacote mudar de licença.
+- A exceção **nunca** vale para:
+  - licença opaca: vazia, `UNKNOWN` ou `SEE LICENSE IN ...` (no npm, quando o campo `license` existe o arquivo não é lido, então a licença real ficaria escondida);
+  - as famílias negadas, por id, sem versão ou por extenso: `GPL`, `AGPL`, `SSPL`, `BUSL`, `OSL`, `EUPL`, `CPAL` (`GNU General Public License`, `GNU Public License`, `Server Side Public License`, `Business Source License`, `Open Software License`, `European Union Public License`, `Common Public Attribution License`). A LGPL não entra (é copyleft fraco), e `BSL-1.0` é a Boost, não a BUSL;
+  - as não comerciais: `CC-BY-NC-*`, `PolyForm-Noncommercial-*`, `Elastic-2.0`/Elastic License e `Commons Clause`.
+
+  Nesses casos o pacote é avaliado como se não houvesse exceção, e a reprovação diz por que ela não valeu.
+- Cada exceção aplicada sai no log como `::warning::`, com `pacote@versão`, o ecossistema, a licença e o motivo, para ficar visível em todo run.
 - Uma exceção que não casou com nenhum pacote do repo sai como aviso (uma vez por run, no log e no resumo) e não reprova: o arquivo vem da base, então o PR que remove ou atualiza o pacote não consegue tirar a entrada no mesmo PR. Remova a entrada depois.
 - Como todo o `.github/security-checks.yml`, a lista vem da **base** do PR (seção 3): primeiro o PR da exceção, depois o PR que dependia dela. O job `prepare` emite a lista como JSON numa linha só, e o `license.sh` a repassa ao `licenses.py`, que valida o formato de novo.
 

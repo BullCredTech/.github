@@ -22,8 +22,9 @@ registrada no registry, podem entrar na lista central `--conhecidos`
 (`nome@versão SPDX`), revisada pelo time devops. Ela não sobrepõe licença declarada.
 
 Exceção por pacote (`--excecoes`, JSON de `license.exceptions` do repo, já validado pelo config.sh):
-libera um pacote no nome E na versão exatos, qualquer que seja a licença, para não abrir a licença
-para a org inteira por causa de um pacote. Nunca vale para as famílias NEGADAS. Cada exceção aplicada
+libera um pacote do ecossistema, no nome E na versão exatos, com a licença declarada igual à da entrada,
+para não abrir a licença para a org inteira por causa de um pacote. Nunca vale para licença opaca, para as
+famílias NEGADAS (por id ou por extenso) nem para as não comerciais. Cada exceção aplicada
 sai como `::warning::`; as casadas vão para `--usadas`, e `mortas` lista as que não casaram com nada.
 
 Dart: pacotes do pub não declaram SPDX em lugar nenhum; o único sinal é o
@@ -61,14 +62,25 @@ NEGADAS = {
 # (node_modules/@bull-x/nome): um pacote que apenas declara esse nome noutro diretório não vira interno.
 INTERNO_RE = re.compile(r'^@bull-[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9._-]*$')
 
-# Mesmo grafia sem versão ("GPL", "GPLv3", "AGPL") ou título por extenso não traduzido pelos classificadores.
-_RE_FAMILIA_NEGADA = re.compile(
-    r'(?<![a-z])(a?gpl|sspl|busl|osl|eupl|cpal)(?![a-z])|(?<![a-z])a?gplv?\d|affero'
-    r'|(?<!lesser )(?<!library )general public license')
+# O que nenhuma exceção libera: as famílias NEGADAS por id, sem versão ("GPL", "GPLv3") ou por extenso, e as
+# não comerciais. A LGPL fica de fora ("lesser"/"library"). "BSL" sozinho é a Boost (BSL-1.0), não a BUSL.
+_RE_NUNCA_EXCETUAVEL = re.compile(
+    r'(?<!lesser )(?<!library )(?<![a-z])a?gpl(?:v?\d|(?![a-z]))'
+    r'|(?<![a-z])(?:sspl|busl|osl|eupl|cpal)(?![a-z])'
+    r'|affero|server side public licen[cs]e|business source licen[cs]e|open software licen[cs]e'
+    r'|european union public licen[cs]e|common public attribution licen[cs]e'
+    r'|(?<!lesser )(?<!library )(?:general|gnu) public licen[cs]e'
+    r'|(?<![a-z])cc-by(?:-sa)?-nc|non[- ]?commercial|elastic-2\.0|elastic licen[cs]e|commons[- ]clause')
+_RE_OPACA = re.compile(r'see\s+licen[cs]e', re.IGNORECASE)
 
 # license.exceptions: os mesmos formatos que o config.sh aceita (aqui de novo, para falhar fechado).
-_PACOTE_RE = re.compile(r'^(@[a-z0-9][a-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$')
+ECOSSISTEMAS = {'npm': 'npm', 'pip': 'pypi'}   # modo -> ecosystem da entrada
+_PACOTE_RE = {
+    'npm': re.compile(r'^(@[a-z0-9][a-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$'),
+    'pypi': re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$'),
+}
 _VERSAO_RE = re.compile(r'^[0-9][0-9A-Za-z.+-]*$')
+_CAMPOS_EXCECAO = {'ecosystem', 'package', 'version', 'license', 'reason'}
 
 # Grafias equivalentes -> forma normalizada.
 SINONIMOS = {
@@ -350,13 +362,38 @@ def inventario_site(diretorio):
     return sorted(pacotes.values(), key=lambda p: (p['Name'].lower(), p['Version']))
 
 
-def negada(termo):
-    """Termo normalizado de uma família que nenhuma exceção libera (NEGADAS, com ou sem versão)."""
-    return termo in NEGADAS or _RE_FAMILIA_NEGADA.search(termo) is not None
+def nunca_excetuavel(licenca):
+    """Licença que nenhuma exceção libera (ver _RE_NUNCA_EXCETUAVEL), olhando o texto e os termos normalizados."""
+    lista = termos(licenca)
+    return (any(t in NEGADAS for t in lista)
+            or any(_RE_NUNCA_EXCETUAVEL.search(t) for t in [(licenca or '').lower(), *lista]))
+
+
+def opaca(licenca):
+    """Sem licença legível: vazia, UNKNOWN ou "SEE LICENSE IN ..." (o arquivo não é lido quando o campo existe)."""
+    return not termos(licenca) or _RE_OPACA.search(licenca or '') is not None
+
+
+def forma(licenca):
+    """Forma normalizada de uma licença, com os operadores e parênteses mantidos, para comparar duas grafias."""
+    texto = _RE_CLASSIFICADOR.sub(lambda m: _CLASSIFICADORES[m.group(0).lower()], licenca or '')
+    texto = _RE_OR_LATER.sub('+', texto)
+    saida = []
+    for tok in (t.strip() for t in _RE_TOKENS.split(texto)):
+        if not tok:
+            continue
+        if tok.upper() in ('AND', 'OR', '(', ')'):
+            saida.append(tok.upper())
+        else:
+            saida.append(';'.join(n for n in (normalizar(p) for p in _RE_LISTA.split(tok)) if n))
+    return ' '.join(saida)
 
 
 def carregar_excecoes(texto):
-    """JSON `[{package, version, reason}]` -> {(nome, versão): motivo}. Formato fora do esperado => ValueError."""
+    """JSON `[{ecosystem, package, version, license, reason}]` -> {(ecosystem, nome, versão): (licença, motivo)}.
+
+    Formato fora do esperado => ValueError.
+    """
     if not texto:
         return {}
     dados = json.loads(texto)
@@ -364,34 +401,38 @@ def carregar_excecoes(texto):
         raise ValueError('esperava uma lista')
     excecoes = {}
     for item in dados:
-        if not isinstance(item, dict) or set(item) != {'package', 'version', 'reason'}:
-            raise ValueError('item precisa ter package, version e reason')
-        nome, versao, motivo = item['package'], item['version'], item['reason']
-        if not all(isinstance(v, str) for v in (nome, versao, motivo)):
-            raise ValueError('package, version e reason precisam ser texto')
-        if (not _PACOTE_RE.match(nome) or len(nome) > 214 or not _VERSAO_RE.match(versao) or len(versao) > 64
+        if not isinstance(item, dict) or set(item) != _CAMPOS_EXCECAO:
+            raise ValueError('item precisa ter ecosystem, package, version, license e reason')
+        if not all(isinstance(item[c], str) for c in _CAMPOS_EXCECAO):
+            raise ValueError('ecosystem, package, version, license e reason precisam ser texto')
+        eco, nome, versao, licenca, motivo = (item[c] for c in ('ecosystem', 'package', 'version', 'license', 'reason'))
+        if eco not in _PACOTE_RE:
+            raise ValueError(f'ecosystem inválido: {eco}')
+        if (not _PACOTE_RE[eco].match(nome) or len(nome) > 214 or not _VERSAO_RE.match(versao) or len(versao) > 64
                 or any(seg in ('x', 'X') for seg in versao.split('.'))):
             raise ValueError(f'pacote ou versão inválidos: {nome}@{versao}')
+        if opaca(licenca) or len(licenca) > 200:
+            raise ValueError(f'license vazio ou opaco: {nome}@{versao}')
         if not motivo.strip():
             raise ValueError(f'reason vazio: {nome}@{versao}')
-        if (nome, versao) in excecoes:
-            raise ValueError(f'item repetido: {nome}@{versao}')
-        excecoes[(nome, versao)] = motivo
+        if (eco, nome, versao) in excecoes:
+            raise ValueError(f'item repetido: {eco} {nome}@{versao}')
+        excecoes[(eco, nome, versao)] = (licenca, motivo)
     return excecoes
 
 
 def excecao_de(p, excecoes):
-    """Motivo da exceção que casa com o pacote, ou None. No npm o pacote precisa estar instalado no próprio
-    caminho (node_modules/<nome>), como no INTERNO_RE: declarar o nome noutro diretório não basta."""
+    """`(licença, motivo)` da exceção que casa com o pacote, ou None. No npm o pacote precisa estar instalado no
+    próprio caminho (node_modules/<nome>), como no INTERNO_RE: declarar o nome noutro diretório não basta."""
     nome = p.get('Name', '') or ''
-    motivo = (excecoes or {}).get((nome, p.get('Version', '') or ''))
-    if motivo is None:
+    exc = (excecoes or {}).get((nome, p.get('Version', '') or ''))
+    if exc is None:
         return None
     if 'Path' in p:
         caminho = (p.get('Path', '') or '').replace('\\', '/')
         if not (caminho == f'node_modules/{nome}' or caminho.endswith(f'/node_modules/{nome}')):
             return None
-    return motivo
+    return exc
 
 
 def anotacao(texto):
@@ -423,8 +464,9 @@ def avaliar(pacotes, permitidas, estrito=False, internos=None, conhecidos=None, 
     internos (npm): lista que recebe os pacotes @bull-* com UNLICENSED, que passam (ver INTERNO_RE).
     conhecidos (npm): {'nome@versão': 'SPDX'} para pacote sem licença declarada nem LICENSE; os que
     forem usados vão para `usados`.
-    excecoes: {(nome, versão): motivo} de license.exceptions. Casou e a licença não é de família NEGADA: passa
-    e vai para `aplicadas` (nome, versão, licença, motivo). Toda exceção que casou vai para `casadas`.
+    excecoes: {(nome, versão): (licença, motivo)} de license.exceptions, já do ecossistema do modo. Casou, a licença
+    declarada é a da entrada (forma normalizada), não é opaca e não é negada nem não comercial: passa e vai para
+    `aplicadas` (nome, versão, licença, motivo). Toda exceção que casou no nome e na versão vai para `casadas`.
     """
     reprovados, indefinidos = [], []
     for p in pacotes:
@@ -441,18 +483,29 @@ def avaliar(pacotes, permitidas, estrito=False, internos=None, conhecidos=None, 
             if usados is not None:
                 usados.append((nome, versao, licenca))
         lista = termos(licenca)
-        motivo = excecao_de(p, excecoes)
-        if motivo is not None:
+        exc = excecao_de(p, excecoes)
+        bloqueio = ''
+        if exc is not None:
             if casadas is not None:
                 casadas.append((nome, versao))
-            if not any(negada(t) for t in lista):
+            esperada, motivo = exc
+            declarada = p.get('License', '') or ''
+            if opaca(declarada):
+                bloqueio = 'licença declarada ausente ou opaca'
+            elif forma(declarada) != forma(esperada):
+                bloqueio = f'a entrada é para "{esperada}"'
+            elif nunca_excetuavel(licenca):
+                bloqueio = 'família negada ou não comercial'
+            else:
                 if aplicadas is not None:
-                    aplicadas.append((nome, versao, licenca or 'UNKNOWN', motivo))
+                    aplicadas.append((nome, versao, licenca, motivo))
                 continue
+            bloqueio = f'; license.exceptions não vale: {bloqueio}'
         if not lista and estrito:
             caminho = p.get('Path', '?')
             reprovados.append((nome, versao, 'UNKNOWN',
-                               f'sem licença declarada: {nome}@{versao} ({caminho}) — se for aceitável, peça exceção'))
+                               f'sem licença declarada: {nome}@{versao} ({caminho}) — se for aceitável, peça exceção'
+                               + bloqueio))
             continue
         if not lista:
             indefinidos.append((nome, versao, licenca or 'UNKNOWN', 'não declarada'))
@@ -466,8 +519,7 @@ def avaliar(pacotes, permitidas, estrito=False, internos=None, conhecidos=None, 
         negadas = [t for t in fora if t in NEGADAS]
         razao = (f'copyleft forte: {", ".join(negadas)}' if negadas
                  else f'fora da allowlist: {", ".join(fora)}')
-        if motivo is not None:
-            razao += '; license.exceptions não vale para essa licença'
+        razao += bloqueio
         reprovados.append((nome, versao, licenca, razao))
     return reprovados, indefinidos
 
@@ -492,9 +544,9 @@ def main(argv=None):
         if args.usadas and os.path.isfile(args.usadas):
             with open(args.usadas, encoding='utf-8') as fh:
                 usadas = {linha.strip() for linha in fh}
-        for nome, versao in excecoes:
-            if f'{nome}@{versao}' not in usadas:
-                print(f'{nome}@{versao}')
+        for eco, nome, versao in excecoes:
+            if f'{eco}:{nome}@{versao}' not in usadas:
+                print(f'{nome}@{versao} ({eco})')
         return 0
 
     if args.modo == 'site':
@@ -522,6 +574,8 @@ def main(argv=None):
             print(f'lista de licenças conhecidas inválida: {e}', file=sys.stderr)
             return 2
     internos = [] if args.modo == 'npm' else None
+    eco = ECOSSISTEMAS.get(args.modo)
+    excecoes = {(n, v): e for (ec, n, v), e in excecoes.items() if ec == eco}
     usados, aplicadas, casadas = [], [], []
     reprovados, indefinidos = avaliar(pacotes, permitidas, estrito=(args.modo == 'npm'), internos=internos,
                                       conhecidos=conhecidos, usados=usados,
@@ -529,14 +583,15 @@ def main(argv=None):
     if casadas and args.usadas:
         with open(args.usadas, 'a', encoding='utf-8') as fh:
             for nome, versao in casadas:
-                fh.write(f'{nome}@{versao}\n')
+                fh.write(f'{eco}:{nome}@{versao}\n')
     print(f'{len(pacotes)} pacotes inventariados em: {origem}')
 
     if aplicadas:
         print(f'\n{len(aplicadas)} pacote(s) aceito(s) por license.exceptions:')
         for nome, versao, licenca, motivo in sorted(set(aplicadas)):
             print(f'  - {nome} {versao}: {licenca}')
-            print(anotacao(f'::warning::license.exceptions: {nome}@{versao} ("{licenca}") aceito pela exceção: {motivo}'))
+            print(anotacao(f'::warning::license.exceptions: {nome}@{versao} ({eco}, "{licenca}") aceito pela exceção: '
+                           f'{motivo}'))
 
     if usados:
         print(f'\n{len(usados)} pacote(s) sem licença no package.json, pela lista de conhecidos:')
