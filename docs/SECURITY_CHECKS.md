@@ -73,6 +73,12 @@ license:
   extra_allowed:
     - MPL-2.0
     - CC-BY-4.0
+  exceptions:
+    - ecosystem: npm
+      package: jsonify
+      version: "0.0.1"
+      license: "Public Domain"
+      reason: "Public Domain, via sanity > json-stable-stringify; código morto: só carrega se JSON não existir"
   python:
     - path: services/modelo
       version: "3.10"
@@ -88,15 +94,16 @@ Regras de validação (arquivo inválido reprova os checks, com a causa na anota
 
 - o arquivo não pode ser vazio, nem link simbólico, nem YAML inválido, e a raiz precisa ser um mapa;
 - `version` precisa ser o **inteiro** `1` (não a string `"1"`);
-- chaves desconhecidas (no topo, em `license`, em `semgrep` e em cada item de `skip` e de `license.python`) são recusadas;
+- chaves desconhecidas (no topo, em `license`, em `semgrep` e em cada item de `skip`, de `license.exceptions` e de `license.python`) são recusadas;
 - nenhuma string ou chave pode conter caracteres de controle (quebras de linha, por exemplo);
 - `docs_paths`: lista de textos, cada um no formato `diretorio/**`, com um ou mais segmentos literais (`A-Z a-z 0-9 . _ -`) seguidos de `**`; sem `/` inicial e sem segmento `.` ou `..`. Padrões amplos como `**`, `*`, `**/*`, `*.js` ou `handbook/*` são recusados (o `.md` em qualquer lugar já é regra embutida);
 - `license.extra_allowed`: lista de identificadores SPDX (`A-Z a-z 0-9 . + -`, ou `LicenseRef-...`); sem `*`, vírgula, ponto e vírgula, espaço ou texto vazio;
+- `license.exceptions`: lista de itens com `ecosystem`, `package`, `version`, `license` e `reason`, os cinco obrigatórios e em texto. `ecosystem` é `npm` ou `pypi`. `package` é o nome exato do pacote, como aparece no log do check: começa com letra ou dígito e tem só `A-Z a-z 0-9 . _ -`, até 214 caracteres; só no `npm` pode ter escopo (`@escopo/nome`, escopo em minúsculas). `version` é a versão **exata**, **entre aspas** (sem aspas, o YAML lê `1.0` como número): começa com dígito e tem só `A-Z a-z 0-9 . + -`, sem segmento `x`/`X`. Range e curinga (`^1.0.0`, `~1.0`, `>=1`, `1.x`, `*`, `latest`, `1 || 2`) são recusados. `license` é a licença declarada pelo pacote, como aparece no log, até 200 caracteres; vazia, `UNKNOWN`, `n/a`, `none` ou `SEE LICENSE IN ...` são recusadas. `reason` não pode ser vazio nem só espaço. Cada trio `ecosystem`+`package`+`version` aparece uma vez só. Seção 7;
 - `license.python`: lista de itens com `path` e `version`, os dois obrigatórios. `path` é o diretório do projeto Python como aparece no resumo do job, relativo à raiz do repo (ou `.` para a própria raiz), com segmentos literais (`A-Z a-z 0-9 . _ -`), sem `/` inicial ou final, sem `*` e sem segmento `.` ou `..`; cada `path` aparece uma vez só. `version` vai **entre aspas** e vai de `"3.9"` a `"3.14"` (sem aspas, o YAML lê `3.10` como o número `3.1`). Seção 7;
 - `semgrep.extra_configs`: só regras do registro, no formato `p/...` ou `r/...`, com até 100 caracteres, sem `..` e sem barra no final (nada de opções ou caminhos locais);
 - `skip`: lista de itens com `check` (`semgrep`, `trivy` ou `license`) e `reason` com **pelo menos 10 caracteres que não sejam espaço**. **`gitleaks` não pode ser desligado.** Entradas repetidas são unificadas.
 
-Um `skip` desliga o check inteiro naquele repo; prefira `license.extra_allowed` (uma licença específica) ou `docs_paths` quando bastar.
+Um `skip` desliga o check inteiro naquele repo; prefira `license.exceptions` (um pacote numa versão), `license.extra_allowed` (uma licença específica) ou `docs_paths` quando bastar.
 
 ## 5. Supressões inline
 
@@ -112,7 +119,7 @@ Para uma exceção válida para toda a organização (por exemplo, uma licença 
 
 ## 7. Verificação de licenças
 
-Lista permitida por padrão (SPDX), em `security-checks/license-allowlist.txt`: `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `0BSD`, `CC0-1.0`, `Unlicense`, `BlueOak-1.0.0`, `Python-2.0`, `MIT-0`, `MIT-CMU`, `Zlib`, `PSF-2.0`, `X11`, `CC-BY-3.0`, `CC-BY-4.0`, `MPL-2.0`, as variantes de `LGPL-2.0`, `LGPL-2.1` e `LGPL-3.0`, `FSL-1.1-MIT` e `FSL-1.1-ALv2`. Licenças adicionais por repo entram em `license.extra_allowed`.
+Lista permitida por padrão (SPDX), em `security-checks/license-allowlist.txt`: `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `0BSD`, `CC0-1.0`, `Unlicense`, `BlueOak-1.0.0`, `Python-2.0`, `MIT-0`, `MIT-CMU`, `Zlib`, `PSF-2.0`, `X11`, `CC-BY-3.0`, `CC-BY-4.0`, `MPL-2.0`, as variantes de `LGPL-2.0`, `LGPL-2.1` e `LGPL-3.0`, `FSL-1.1-MIT` e `FSL-1.1-ALv2`. Licenças adicionais por repo entram em `license.extra_allowed`; um pacote só, numa versão exata, entra em `license.exceptions`.
 
 **Por que essa lista.** A organização opera em modelo SaaS: o software roda nos próprios servidores e não é entregue a terceiros. As obrigações de copyleft fraco (MPL, LGPL) e de atribuição (CC-BY) nascem na distribuição, então não pesam nesse uso. Continuam bloqueadas as licenças com cláusula de uso em rede ou restrição de uso (`AGPL`, `SSPL`, `OSL`, `EUPL`, `CPAL`, `BUSL`, as não comerciais) e a `GPL`. A GPL fica bloqueada porque o código que vai para o navegador e os SDKs entregues a terceiros são distribuição.
 
@@ -121,6 +128,24 @@ Em licenças compostas vale a semântica SPDX: no `OR` basta uma opção permiti
 Pacote npm sem licença no `package.json` nem arquivo `LICENSE`, mas com a licença registrada no registry, pode entrar na lista central `security-checks/license-known.txt` (`nome@versão SPDX`), por PR revisado pelo time `devops`. A lista não sobrepõe licença declarada pelo próprio pacote. Cada subprojeto do repo é verificado (monorepos têm vários); `node_modules`, `.git`, ambientes virtuais e caches de Terraform são ignorados, mas `build/` e `dist/` **não**.
 
 O job **não executa código do repo**: não roda `npm`/`yarn` com scripts, não faz `pip install .`, não compila nada a partir de código-fonte de pacote. Antes de cada avaliação, confere que o diretório central do verificador está no SHA esperado e sem alterações.
+
+### Exceção por pacote e versão (`license.exceptions`)
+
+**Por que existe.** Às vezes um único pacote traz uma licença que não deveria valer para a organização inteira. O caso que motivou: o `bull-web-platform` recebe `jsonify@0.0.1`, com a licença `Public Domain` (que não é um id SPDX), pelo caminho `sanity@6 > json-stable-stringify@1.3.0`. O pacote é código morto em runtime moderno: o `json-stable-stringify` só o carrega se `JSON` não existir. Pôr `Public Domain` na allowlist padrão liberaria a licença para todo pacote de todo repo; o `license.extra_allowed` também libera a licença inteira, só que no repo, e nem aceita o texto com espaço. A exceção libera **aquele pacote, naquela versão**, com o motivo escrito e revisado pelo `devops`.
+
+**Como funciona.**
+
+- A entrada casa com o pacote do **mesmo ecossistema** (`npm` para npm/yarn, `pypi` para Python), com nome **e** versão iguais. Go e Flutter não usam a lista. Outra versão do mesmo pacote é avaliada normalmente: quando o pacote sobe de versão, a exceção precisa ser revista. No npm, o pacote também precisa estar instalado no próprio caminho (`node_modules/<nome>`, em qualquer profundidade), como na exceção dos internos `@bull-*`.
+- A licença declarada pelo pacote precisa ser a do campo `license`, comparada pela mesma normalização do check (`MIT License` e `MIT` são iguais; maiúsculas não importam; `AND`/`OR` e parênteses contam). Assim quem revisa o PR da exceção vê por escrito qual licença está liberando, e a exceção para de valer se o pacote mudar de licença.
+- A exceção **nunca** vale para:
+  - licença opaca: vazia, `UNKNOWN` ou `SEE LICENSE IN ...` (no npm, quando o campo `license` existe o arquivo não é lido, então a licença real ficaria escondida);
+  - as famílias negadas, por id, sem versão ou por extenso: `GPL`, `AGPL`, `SSPL`, `BUSL`, `OSL`, `EUPL`, `CPAL` (`GNU General Public License`, `GNU Public License`, `Server Side Public License`, `Business Source License`, `Open Software License`, `European Union Public License`, `Common Public Attribution License`). A LGPL não entra (é copyleft fraco), e `BSL-1.0` é a Boost, não a BUSL;
+  - as não comerciais: `CC-BY-NC-*`, `PolyForm-Noncommercial-*`, `Elastic-2.0`/Elastic License e `Commons Clause`.
+
+  Nesses casos o pacote é avaliado como se não houvesse exceção, e a reprovação diz por que ela não valeu.
+- Cada exceção aplicada sai no log como `::warning::`, com `pacote@versão`, o ecossistema, a licença e o motivo, para ficar visível em todo run.
+- Uma exceção que não casou com nenhum pacote do repo sai como aviso (uma vez por run, no log e no resumo) e não reprova: o arquivo vem da base, então o PR que remove ou atualiza o pacote não consegue tirar a entrada no mesmo PR. Remova a entrada depois.
+- Como todo o `.github/security-checks.yml`, a lista vem da **base** do PR (seção 3): primeiro o PR da exceção, depois o PR que dependia dela. O job `prepare` emite a lista como JSON numa linha só, e o `license.sh` a repassa ao `licenses.py`, que valida o formato de novo.
 
 ### npm e yarn (v1)
 
@@ -139,7 +164,7 @@ O job **não executa código do repo**: não roda `npm`/`yarn` com scripts, não
 - Só **wheels** (`pip install --only-binary=:all:`). Se alguma dependência não tem wheel para o Python do check, ele reprova com "dependência sem wheel para este Python"; não há fallback para compilar a partir de código-fonte.
 - **Versão do Python:** o padrão é o **3.12**. Um projeto que roda em outra versão (por exemplo, com um pino antigo que só publica wheel até o 3.11) declara a versão em `license.python` (seção 4), e o check daquele diretório instala as dependências num ambiente com essa versão. A cobertura não muda: o inventário e a avaliação são os mesmos, só o interpretador do ambiente é outro. Isso também deixa o inventário mais fiel, porque os marcadores de ambiente (`; python_version < "3.12"`) passam a ser avaliados na versão em que o projeto roda. Os scripts do verificador continuam rodando no 3.12. Se a versão pedida não estiver instalada no runner, o projeto reprova; uma entrada cujo `path` não é um projeto Python só gera aviso, porque o arquivo vem da base e o PR que apaga a pasta não consegue tirar a entrada no mesmo PR.
 - Como todo o `.github/security-checks.yml`, `license.python` vale depois do merge (seção 3). Se as dependências já estão na branch de destino, o próprio PR que adiciona a entrada ainda é avaliado com a base e reprova; nesse caso, fale com o time `devops`.
-- **Limitação conhecida:** para uma dependência sem wheel em **nenhuma** versão suportada, a única exceção é `skip: license` no `.github/security-checks.yml`, que desliga a verificação de licença do repo inteiro (com `reason` escrito, revisado pelo `devops`). Não existe exceção por pacote; se isso virar um problema recorrente, peça ao `devops` para considerar uma exceção por pacote.
+- **Limitação conhecida:** para uma dependência sem wheel em **nenhuma** versão suportada, a única exceção é `skip: license` no `.github/security-checks.yml`, que desliga a verificação de licença do repo inteiro (com `reason` escrito, revisado pelo `devops`). O `license.exceptions` não resolve esse caso: ele atua na avaliação das licenças, e aqui a falha é antes, na instalação.
 - O inventário de licenças é feito lendo só os metadados (`.dist-info`) do ambiente, com o interpretador do sistema em modo isolado (`-I -S`): nada instalado é importado nem executado, e arquivos `.pth` de wheels não são processados durante a avaliação. Os requisitos são instalados numa **única instalação** (as instalações das próprias ferramentas, `pip` e `uv`, acontecem antes dela); instalar é a etapa que pode rodar código de terceiros, e a integridade do verificador é conferida antes e depois.
 - Arquivos `requirements*.txt` (e `requirements/*.txt`) de produção são lidos; arquivos de desenvolvimento e teste são pulados (`requirements-dev.txt`, `requirements-test*.txt`, `dev-requirements*.txt`, e `dev.txt`, `test.txt`, `lint.txt`, `docs.txt` dentro de `requirements/`). Nomes como `requirements-devops.txt` **são** instalados.
 - Cada linha dos requirements passa por uma **lista de permissão**: especificadores de versão (`pacote`, `pacote[extra]==1.0`, `Django>=4.2,<5`, marcadores de ambiente após `;` e `--hash=...`) e inclusões `-r`/`-c` para arquivos dentro do mesmo projeto. Qualquer outra coisa reprova mostrando a linha: opções (`-e`, `--index-url`, `--extra-index-url`, `--find-links`, `--pre`, `--no-binary`...), URLs e referências diretas (`@`, `git+`, `file:`), caminhos locais e arquivos binários locais.

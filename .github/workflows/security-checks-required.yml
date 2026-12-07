@@ -31,6 +31,7 @@ jobs:
       docs_only: ${{ steps.changes.outputs.docs_only }}
       config_ok: ${{ steps.config.outputs.config_ok }}
       license_extra: ${{ steps.config.outputs.license_extra }}
+      license_exceptions: ${{ steps.config.outputs.license_exceptions }}
       license_python: ${{ steps.config.outputs.license_python }}
       semgrep_extra: ${{ steps.config.outputs.semgrep_extra }}
       skip: ${{ steps.config.outputs.skip }}
@@ -299,6 +300,7 @@ jobs:
         if: steps.co.outcome == 'success'
         env:
           EXTRA: ${{ needs.prepare.outputs.license_extra }}
+          EXCEPTIONS: ${{ needs.prepare.outputs.license_exceptions }}
           LICENSE_PYTHON: ${{ needs.prepare.outputs.license_python }}
           ORG_SECURITY_SHA: ${{ needs.prepare.outputs.central_sha }}
-        run: bash .org-security/security-checks/scripts/license.sh check "$GITHUB_WORKSPACE" .org-security/security-checks/license-allowlist.txt "$EXTRA" "$LICENSE_PYTHON"
+        run: bash .org-security/security-checks/scripts/license.sh check "$GITHUB_WORKSPACE" .org-security/security-checks/license-allowlist.txt "$EXTRA" "$LICENSE_PYTHON" "$EXCEPTIONS"

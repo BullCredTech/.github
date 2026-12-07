@@ -803,3 +803,87 @@ PYX
   [[ "$output" == *"✅ licença: modelo (python $v)"* ]] || return 1
   [[ "$output" == *"✅ licença: api (python)"* ]] || return 1
 }
+
+# ---------- license.exceptions ----------
+EXC_JSONIFY='[{"ecosystem":"npm","package":"jsonify","version":"0.0.1","license":"Public Domain","reason":"código morto: só carrega sem JSON nativo"}]'
+jsonify_proj() { # $1 = dir relativo; projeto npm com jsonify@0.0.1 (Public Domain) instalado
+  node_proj "$1"
+  printf '{"name":"p","version":"1.0.0","dependencies":{"jsonify":"0.0.1"}}' > "$REPO/$1/package.json"
+  nm "$REPO/$1/node_modules/jsonify" jsonify 0.0.1 ',"license":"Public Domain"'
+}
+
+@test "license.exceptions: pacote listado aprova com aviso; sem a exceção reprova" {
+  jsonify_proj app; shim_npm
+  PATH="$SHIMS:$PATH" run bash "$SCRIPT" check "$REPO" "$ALLOW" "" "" ""
+  [ "$status" -ne 0 ]; [[ "$output" == *"jsonify"* ]] || return 1
+  PATH="$SHIMS:$PATH" run bash "$SCRIPT" check "$REPO" "$ALLOW" "" "" "$EXC_JSONIFY"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'::warning::license.exceptions: jsonify@0.0.1 (npm, "Public Domain") aceito pela exceção: código morto'* ]] || return 1
+  [[ "$output" != *"não casou"* ]] || return 1
+}
+
+@test "license.exceptions: vale para o pacote aninhado (a/node_modules/jsonify)" {
+  node_proj app; shim_npm
+  printf '{"name":"p","version":"1.0.0","dependencies":{"a":"1"}}' > "$REPO/app/package.json"
+  nm "$REPO/app/node_modules/a" a 1.0.0 ',"license":"MIT"'
+  nm "$REPO/app/node_modules/a/node_modules/jsonify" jsonify 0.0.1 ',"license":"Public Domain"'
+  PATH="$SHIMS:$PATH" run bash "$SCRIPT" check "$REPO" "$ALLOW" "" "" ""
+  [ "$status" -ne 0 ]
+  PATH="$SHIMS:$PATH" run bash "$SCRIPT" check "$REPO" "$ALLOW" "" "" "$EXC_JSONIFY"
+  [ "$status" -eq 0 ]; [[ "$output" == *"aceito pela exceção"* ]] || return 1
+}
+
+@test "license.exceptions: exceção que não casou avisa uma vez só e não reprova" {
+  jsonify_proj a; jsonify_proj b; shim_npm
+  exc='[{"ecosystem":"npm","package":"jsonify","version":"0.0.1","license":"Public Domain","reason":"x"},{"ecosystem":"npm","package":"left-pad","version":"1.3.0","license":"WTFPL","reason":"y"}]'
+  PATH="$SHIMS:$PATH" run bash "$SCRIPT" check "$REPO" "$ALLOW" "" "" "$exc"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^::warning::license.exceptions: left-pad@1.3.0 (npm) não casou')" -eq 1 ]
+  [[ "$output" != *"jsonify@0.0.1 (npm) não casou"* ]] || return 1
+  echo "# docs" > "$REPO/README.md"; rm -rf "$REPO/a" "$REPO/b"
+  run bash "$SCRIPT" check "$REPO" "$ALLOW" "" "" "$exc"
+  [ "$status" -eq 0 ]; [[ "$output" == *"⚠️ license.exceptions: jsonify@0.0.1 (npm) não casou"* ]] || return 1
+}
+
+@test "license.exceptions: outra versão, licença divergente, NEGADA e opaca reprovam mesmo listadas" {
+  jsonify_proj app; shim_npm
+  nm "$REPO/app/node_modules/jsonify" jsonify 0.0.2 ',"license":"Public Domain"'
+  PATH="$SHIMS:$PATH" run bash "$SCRIPT" check "$REPO" "$ALLOW" "" "" "$EXC_JSONIFY"
+  [ "$status" -ne 0 ]; [[ "$output" == *"jsonify 0.0.2"* ]] || return 1
+  nm "$REPO/app/node_modules/jsonify" jsonify 0.0.1 ',"license":"WTFPL"'
+  PATH="$SHIMS:$PATH" run bash "$SCRIPT" check "$REPO" "$ALLOW" "" "" "$EXC_JSONIFY"
+  [ "$status" -ne 0 ]; [[ "$output" == *'a entrada é para "Public Domain"'* ]] || return 1
+  nm "$REPO/app/node_modules/jsonify" jsonify 0.0.1 ',"license":"GPL-3.0"'
+  exc_gpl='[{"ecosystem":"npm","package":"jsonify","version":"0.0.1","license":"GPL-3.0","reason":"x"}]'
+  PATH="$SHIMS:$PATH" run bash "$SCRIPT" check "$REPO" "$ALLOW" "" "" "$exc_gpl"
+  [ "$status" -ne 0 ]; [[ "$output" == *"família negada ou não comercial"* ]] || return 1
+  nm "$REPO/app/node_modules/jsonify" jsonify 0.0.1 ',"license":"SEE LICENSE IN LICENSE"'
+  echo "GNU AFFERO GENERAL PUBLIC LICENSE Version 3" > "$REPO/app/node_modules/jsonify/LICENSE"
+  PATH="$SHIMS:$PATH" run bash "$SCRIPT" check "$REPO" "$ALLOW" "" "" "$EXC_JSONIFY"
+  [ "$status" -ne 0 ]; [[ "$output" == *"licença declarada ausente ou opaca"* ]] || return 1
+}
+
+@test "license.exceptions: no Python vale pelo ecossistema pypi; a entrada npm não casa" {
+  mkdir -p "$REPO/svc"; echo "six==1.17.0" > "$REPO/svc/requirements.txt"
+  so_apache="$(mktemp)"; echo "Apache-2.0" > "$so_apache"
+  run bash "$SCRIPT" check "$REPO" "$so_apache" "" "" ""
+  [ "$status" -ne 0 ]; [[ "$output" == *"six 1.17.0"* ]] || { rm -f "$so_apache"; return 1; }
+  pypi='[{"ecosystem":"pypi","package":"six","version":"1.17.0","license":"MIT","reason":"teste"}]'
+  run bash "$SCRIPT" check "$REPO" "$so_apache" "" "" "$pypi"
+  [ "$status" -eq 0 ] || { rm -f "$so_apache"; return 1; }
+  [[ "$output" == *"::warning::license.exceptions: six@1.17.0 (pypi"*"aceito pela exceção: teste"* ]] || { rm -f "$so_apache"; return 1; }
+  npm='[{"ecosystem":"npm","package":"six","version":"1.17.0","license":"MIT","reason":"teste"}]'
+  run bash "$SCRIPT" check "$REPO" "$so_apache" "" "" "$npm"
+  rm -f "$so_apache"
+  [ "$status" -ne 0 ]; [[ "$output" == *"six@1.17.0 (npm) não casou"* ]] || return 1
+}
+
+@test "license.exceptions malformado sai com 2" {
+  echo "# docs" > "$REPO/README.md"
+  for e in 'x' '{}' '[{"ecosystem":"npm","package":"jsonify","version":"^0.0.1","license":"MIT","reason":"x"}]' \
+    '[{"ecosystem":"npm","package":"jsonify","version":"0.0.1","reason":"x"}]' \
+    '[{"package":"jsonify","version":"0.0.1","license":"MIT","reason":"x"}]'; do
+    run bash "$SCRIPT" check "$REPO" "$ALLOW" "" "" "$e"
+    [ "$status" -eq 2 ] || { echo "aceitou: $e"; return 1; }
+  done
+}

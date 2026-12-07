@@ -9,6 +9,7 @@ cfg() { cat > "$REPO/.github/security-checks.yml"; }
   run bash "$SCRIPT" "$REPO"
   [ "$status" -eq 0 ]
   [[ "$output" == *"config_present=false"* ]] || return 1
+  [[ "$output" == *"license_exceptions="* ]] || return 1
   [[ "$output" == *"skip="* ]] || return 1
 }
 
@@ -355,4 +356,133 @@ EOT
     run bash "$SCRIPT" "$REPO"
     [ "$status" -eq 2 ] || { echo "passou: $c"; return 1; }
   done
+}
+
+@test "license.exceptions: emite JSON numa linha, com motivo que tem ; e =" {
+  cfg <<'EOT'
+version: 1
+license:
+  exceptions:
+    - ecosystem: npm
+      package: jsonify
+      version: "0.0.1"
+      license: "Public Domain"
+      reason: "Public Domain; código morto (só carrega sem JSON nativo), a=b"
+    - ecosystem: pypi
+      package: Foo_Bar.baz
+      version: 1.2.3rc1
+      license: Proprietary
+      reason: pacote interno
+EOT
+  run bash "$SCRIPT" "$REPO"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'license_exceptions=[{"ecosystem":"npm","package":"jsonify","version":"0.0.1","license":"Public Domain","reason":"Public Domain; código morto (só carrega sem JSON nativo), a=b"},{"ecosystem":"pypi","package":"Foo_Bar.baz","version":"1.2.3rc1","license":"Proprietary","reason":"pacote interno"}]'* ]] || return 1
+  [ "$(printf '%s\n' "$output" | grep -c '^license_exceptions=')" -eq 1 ]
+}
+
+@test "license.exceptions ausente: license_exceptions vazio" {
+  printf 'version: 1\nlicense:\n  extra_allowed: ["MPL-2.0"]\n' > "$REPO/.github/security-checks.yml"
+  run bash "$SCRIPT" "$REPO"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\nlicense_exceptions=\n'* ]] || return 1
+}
+
+# item de license.exceptions com um campo trocado ($1 = campos no formato de mapa YAML em linha)
+exc_item() { printf 'version: 1\nlicense:\n  exceptions:\n    - {%s}\n' "$1" > "$REPO/.github/security-checks.yml"; }
+OK_ITEM='ecosystem: npm, package: jsonify, version: "0.0.1", license: "Public Domain", reason: motivo'
+
+@test "license.exceptions: item válido de referência passa" {
+  exc_item "$OK_ITEM"
+  run bash "$SCRIPT" "$REPO"
+  [ "$status" -eq 0 ]
+}
+
+@test "license.exceptions: campo faltando ou em branco falha" {
+  for item in 'package: jsonify, version: "0.0.1", license: "Public Domain", reason: motivo' \
+    'ecosystem: npm, version: "0.0.1", license: "Public Domain", reason: motivo' \
+    'ecosystem: npm, package: jsonify, license: "Public Domain", reason: motivo' \
+    'ecosystem: npm, package: jsonify, version: "0.0.1", reason: motivo' \
+    'ecosystem: npm, package: jsonify, version: "0.0.1", license: "Public Domain"' \
+    'ecosystem: npm, package: jsonify, version: "0.0.1", license: "Public Domain", reason: "  "'; do
+    exc_item "$item"
+    run bash "$SCRIPT" "$REPO"
+    [ "$status" -eq 2 ] || { echo "aceitou: $item"; return 1; }
+    [[ "$output" == *"license.exceptions"* ]] || return 1
+  done
+}
+
+@test "license.exceptions: license vazio ou opaco falha" {
+  for l in '""' '"  "' 'UNKNOWN' '"n/a"' '"SEE LICENSE IN LICENSE"' '"see licence in COPYING"'; do
+    exc_item "ecosystem: npm, package: jsonify, version: \"0.0.1\", license: $l, reason: motivo"
+    run bash "$SCRIPT" "$REPO"
+    [ "$status" -eq 2 ] || { echo "aceitou: $l"; return 1; }
+    [[ "$output" == *"license vazio ou opaco"* ]] || return 1
+  done
+}
+
+@test "license.exceptions: ecosystem fora de npm e pypi falha; escopo só no npm" {
+  for e in pip NPM go '""'; do
+    exc_item "ecosystem: $e, package: jsonify, version: \"0.0.1\", license: MIT, reason: motivo"
+    run bash "$SCRIPT" "$REPO"
+    [ "$status" -eq 2 ] || { echo "aceitou: $e"; return 1; }
+    [[ "$output" == *"ecosystem"* ]] || return 1
+  done
+  exc_item 'ecosystem: pypi, package: "@scope/x", version: "1.0", license: MIT, reason: motivo'
+  run bash "$SCRIPT" "$REPO"
+  [ "$status" -eq 2 ]; [[ "$output" == *"package inválido para pypi"* ]] || return 1
+  exc_item 'ecosystem: npm, package: "@scope/x", version: "1.0.0", license: MIT, reason: motivo'
+  run bash "$SCRIPT" "$REPO"
+  [ "$status" -eq 0 ]
+}
+
+@test "license.exceptions: versão com range, curinga ou sem aspas falha" {
+  for v in '"^0.0.1"' '"~0.0.1"' '">=0.0.1"' '"0.0.x"' '"0.X"' '"*"' '"latest"' '"0.0.1 || 0.0.2"' '"1.0.0 - 2.0.0"' '""' '1.0'; do
+    exc_item "ecosystem: npm, package: jsonify, version: $v, license: MIT, reason: motivo"
+    run bash "$SCRIPT" "$REPO"
+    [ "$status" -eq 2 ] || { echo "aceitou: $v"; return 1; }
+    [[ "$output" == *"version"* ]] || return 1
+  done
+}
+
+@test "license.exceptions: package inválido falha" {
+  for p in '"a b"' '"../x"' '"@Escopo/x"' '"x;y"' '"@scope/"' '"-x"' '""'; do
+    exc_item "ecosystem: npm, package: $p, version: \"1.0.0\", license: MIT, reason: motivo"
+    run bash "$SCRIPT" "$REPO"
+    [ "$status" -eq 2 ] || { echo "aceitou: $p"; return 1; }
+    [[ "$output" == *"package"* ]] || return 1
+  done
+}
+
+@test "license.exceptions: item repetido no mesmo ecossistema falha; em outro passa" {
+  cfg <<'EOT'
+version: 1
+license:
+  exceptions:
+    - {ecosystem: npm, package: jsonify, version: "0.0.1", license: MIT, reason: um}
+    - {ecosystem: npm, package: jsonify, version: "0.0.1", license: MIT, reason: dois}
+EOT
+  run bash "$SCRIPT" "$REPO"
+  [ "$status" -eq 2 ]; [[ "$output" == *"repetido: npm jsonify@0.0.1"* ]] || return 1
+  sed -i.bak '$s/ecosystem: npm/ecosystem: pypi/' "$REPO/.github/security-checks.yml"
+  run bash "$SCRIPT" "$REPO"
+  [ "$status" -eq 0 ]
+}
+
+@test "license.exceptions: chave desconhecida e tipos errados falham" {
+  for c in 'exceptions: {package: jsonify}' 'exceptions: ["jsonify@0.0.1"]' \
+    'exceptions: [{ecosystem: npm, package: jsonify, version: "0.0.1", license: MIT, reason: x, extra: y}]' \
+    'exceptions: [{ecosystem: npm, package: [jsonify], version: "0.0.1", license: MIT, reason: x}]' \
+    'exceptions: [{ecosystem: npm, package: jsonify, version: "0.0.1", license: [MIT], reason: x}]'; do
+    printf 'version: 1\nlicense:\n  %s\n' "$c" > "$REPO/.github/security-checks.yml"
+    run bash "$SCRIPT" "$REPO"
+    [ "$status" -eq 2 ] || { echo "aceitou: $c"; return 1; }
+    [[ "$output" == *"license.exceptions"* ]] || return 1
+  done
+}
+
+@test "license.exceptions: quebra de linha no motivo falha" {
+  exc_item 'ecosystem: npm, package: jsonify, version: "0.0.1", license: MIT, reason: "a\nlicense_extra=GPL-3.0"'
+  run bash "$SCRIPT" "$REPO"
+  [ "$status" -eq 2 ]
+  [[ "$output" != *"license_extra=GPL"* ]] || return 1
 }

@@ -310,3 +310,138 @@ def test_conhecidos_invalido_falha(tmp_path):
     lista.write_text("pause MIT\n")
     r = run(["npm", "--allow", ALLOW, "--conhecidos", str(lista)], npm_json(("x", "node_modules/x", "MIT")))
     assert r.returncode == 2
+
+# ---------- license.exceptions ----------
+def entrada(eco="npm", package="jsonify", version="0.0.1", license="Public Domain", reason="código morto: só carrega sem JSON nativo"):
+    return {"ecosystem": eco, "package": package, "version": version, "license": license, "reason": reason}
+
+JSONIFY = [entrada()]
+
+def exc(itens=JSONIFY):
+    return json.dumps(itens)
+
+def jsonify_npm(versao="0.0.1", licenca="Public Domain", caminho="node_modules/jsonify", texto=None):
+    p = {"Name": "jsonify", "Version": versao, "Path": caminho, "License": licenca}
+    if texto is not None:
+        p["LicenseText"] = texto
+    return json.dumps([p])
+
+def com_excecao(licenca_pacote, licenca_entrada=None, allow=ALLOW_PADRAO):
+    itens = [entrada(license=licenca_entrada or licenca_pacote)]
+    return run(["npm", "--allow", allow, "--excecoes", exc(itens)], jsonify_npm(licenca=licenca_pacote))
+
+def test_excecao_aceita_o_pacote_listado_e_avisa():
+    assert run(["npm", "--allow", ALLOW_PADRAO], jsonify_npm()).returncode == 1
+    r = run(["npm", "--allow", ALLOW_PADRAO, "--excecoes", exc()], jsonify_npm())
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert '::warning::license.exceptions: jsonify@0.0.1 (npm, "Public Domain") aceito pela exceção: código morto' in r.stdout
+
+def test_excecao_vale_para_npm_aninhado():
+    r = run(["npm", "--allow", ALLOW_PADRAO, "--excecoes", exc()],
+            jsonify_npm(caminho="node_modules/a/node_modules/jsonify"))
+    assert r.returncode == 0, r.stdout
+
+def test_excecao_nao_vale_para_outra_versao():
+    r = run(["npm", "--allow", ALLOW_PADRAO, "--excecoes", exc()], jsonify_npm(versao="0.0.2"))
+    assert r.returncode == 1
+    assert "jsonify 0.0.2" in r.stdout
+    assert "::warning::" not in r.stdout
+
+def test_excecao_licenca_comparada_pela_forma_normalizada():
+    assert com_excecao("MIT License", "MIT", allow="Apache-2.0").returncode == 0
+    assert com_excecao("Public Domain", "public domain").returncode == 0
+
+def test_excecao_com_licenca_divergente_reprova():
+    r = com_excecao("WTFPL", "Public Domain")
+    assert r.returncode == 1
+    assert 'license.exceptions não vale: a entrada é para "Public Domain"' in r.stdout
+    assert com_excecao("Public Domain AND WTFPL", "Public Domain").returncode == 1
+
+def test_excecao_nao_vale_para_licenca_negada():
+    for lic in ("GPL-3.0-only", "GPL-2.0", "AGPL-3.0-or-later", "SSPL-1.0", "GPL", "AGPL", "GPLv3",
+                "GNU General Public License v3 (GPLv3)", "GNU General Public License", "MIT AND GPL-3.0"):
+        r = com_excecao(lic)
+        assert r.returncode == 1, lic
+        assert "license.exceptions não vale: família negada ou não comercial" in r.stdout, lic
+        assert "::warning::" not in r.stdout, lic
+
+def test_excecao_nao_vale_para_negada_por_extenso():
+    for lic in ("Server Side Public License", "Business Source License 1.1", "Open Software License 3.0",
+                "European Union Public License 1.2", "European Union Public Licence 1.2",
+                "Common Public Attribution License 1.0", "GNU Public License v3", "GNU Affero GPL v3"):
+        r = com_excecao(lic)
+        assert r.returncode == 1, lic
+        assert "família negada ou não comercial" in r.stdout, lic
+
+def test_excecao_nao_vale_para_nao_comercial():
+    for lic in ("CC-BY-NC-4.0", "CC-BY-NC-SA-4.0", "PolyForm-Noncommercial-1.0.0", "Elastic-2.0",
+                "Elastic License 2.0", "MIT AND Commons Clause", "Creative Commons Attribution-NonCommercial 4.0"):
+        r = com_excecao(lic)
+        assert r.returncode == 1, lic
+        assert "família negada ou não comercial" in r.stdout, lic
+
+def test_excecao_nao_vale_para_licenca_opaca():
+    # o npmwalk não lê o arquivo quando o campo license existe: "SEE LICENSE IN" esconderia uma AGPL
+    agpl = "GNU AFFERO GENERAL PUBLIC LICENSE Version 3"
+    for lic, texto in (("SEE LICENSE IN LICENSE", agpl), ("SEE LICENSE IN LICENSE", None), ("", agpl), ("", None),
+                       ("UNKNOWN", None)):
+        r = run(["npm", "--allow", ALLOW_PADRAO, "--excecoes", exc([entrada(license="Public Domain")])],
+                jsonify_npm(licenca=lic, texto=texto))
+        assert r.returncode == 1, (lic, texto)
+        assert "license.exceptions não vale: licença declarada ausente ou opaca" in r.stdout, (lic, texto)
+
+def test_lgpl_e_bsl_nao_sao_negadas_para_a_excecao():
+    for lic in ("LGPL-2.1", "GNU Lesser GPL v3", "GNU Lesser General Public License v3 (LGPLv3)",
+                "GNU Library or Lesser General Public License (LGPL)", "BSL-1.0", "Boost Software License 1.0", "WTFPL"):
+        r = com_excecao(lic, allow=ALLOW)
+        assert r.returncode == 0, (lic, r.stdout)
+
+def test_excecao_npm_exige_o_pacote_no_proprio_caminho():
+    r = run(["npm", "--allow", ALLOW_PADRAO, "--excecoes", exc()], jsonify_npm(caminho="node_modules/outro"))
+    assert r.returncode == 1
+
+def test_excecao_pip():
+    itens = [entrada(eco="pypi", package="Foo_Bar", version="2.0", license="Proprietary", reason="motivo")]
+    entrada_pip = json.dumps([{"Name": "Foo_Bar", "Version": "2.0", "License": "Proprietary"}])
+    assert run(["pip", "--allow", ALLOW], entrada_pip).returncode == 1
+    assert run(["pip", "--allow", ALLOW, "--excecoes", exc(itens)], entrada_pip).returncode == 0
+
+def test_excecao_de_outro_ecossistema_nao_casa(tmp_path):
+    entrada_pip = json.dumps([{"Name": "jsonify", "Version": "0.0.1", "License": "Public Domain"}])
+    usadas = tmp_path / "usadas.txt"
+    r = run(["pip", "--allow", ALLOW, "--excecoes", exc(), "--usadas", str(usadas)], entrada_pip)
+    assert r.returncode == 1
+    assert not usadas.exists()
+    pypi = exc([entrada(eco="pypi")])
+    assert run(["npm", "--allow", ALLOW, "--excecoes", pypi], jsonify_npm()).returncode == 1
+    assert run(["pip", "--allow", ALLOW, "--excecoes", pypi], entrada_pip).returncode == 0
+
+def test_excecao_motivo_com_porcento_e_escapado():
+    r = run(["npm", "--allow", ALLOW_PADRAO, "--excecoes", exc([entrada(reason="100% morto")])], jsonify_npm())
+    assert r.returncode == 0
+    assert "100%25 morto" in r.stdout
+
+def test_excecao_malformada_sai_com_2():
+    base = entrada()
+    ruins = ["{}", "nao-json", json.dumps([dict(base, reason="  ")]), json.dumps([base, base]),
+             json.dumps([dict(base, extra="x")])]
+    ruins += [json.dumps([{k: v for k, v in base.items() if k != c}]) for c in base]
+    ruins += [json.dumps([dict(base, version=v)]) for v in ("^0.0.1", "~0.0.1", ">=0.0.1", "0.x", "*", "latest", "0.0.1 || 0.0.2", "")]
+    ruins += [json.dumps([dict(base, package=p)]) for p in ("", "a b", "../x", "@Escopo/x", "x;y")]
+    ruins += [json.dumps([dict(base, license=l)]) for l in ("", "  ", "UNKNOWN", "SEE LICENSE IN LICENSE", "x" * 201)]
+    ruins += [json.dumps([dict(base, ecosystem=e)]) for e in ("", "pip", "NPM", "go")]
+    ruins += [json.dumps([dict(base, ecosystem="pypi", package="@scope/x")])]
+    for e in ruins:
+        r = run(["npm", "--allow", ALLOW, "--excecoes", e], jsonify_npm())
+        assert r.returncode == 2, e
+
+def test_mortas_lista_so_as_que_nao_casaram(tmp_path):
+    itens = JSONIFY + [entrada(package="left-pad", version="1.3.0", license="WTFPL"), entrada(eco="pypi")]
+    usadas = tmp_path / "usadas.txt"
+    r = run(["npm", "--allow", ALLOW_PADRAO, "--excecoes", exc(itens), "--usadas", str(usadas)], jsonify_npm())
+    assert r.returncode == 0, r.stdout
+    assert usadas.read_text() == "npm:jsonify@0.0.1\n"
+    r = run(["mortas", "--excecoes", exc(itens), "--usadas", str(usadas)])
+    assert r.returncode == 0
+    assert r.stdout == "left-pad@1.3.0 (npm)\njsonify@0.0.1 (pypi)\n"
+    assert run(["mortas", "--excecoes", exc(itens)]).stdout == "jsonify@0.0.1 (npm)\nleft-pad@1.3.0 (npm)\njsonify@0.0.1 (pypi)\n"
