@@ -35,3 +35,7 @@ FSL-1.1-MIT
 FSL-1.1-ALv2
 # X11: equivalente à MIT (aparece como "MIT/X11" em pacotes antigos).
 X11
+# Public Domain: sem titular de direitos, então sem nenhuma obrigação (mais permissiva que CC0/Unlicense, que já
+# estão na lista). Não é SPDX, por isso a grafia literal do campo `license` (ex.: jsonify, via json-stable-stringify
+# do sanity 6). O `extra_allowed` por repo não aceita espaço, então ela só entra por aqui.
+Public Domain

@@ -310,3 +310,7 @@ def test_conhecidos_invalido_falha(tmp_path):
     lista.write_text("pause MIT\n")
     r = run(["npm", "--allow", ALLOW, "--conhecidos", str(lista)], npm_json(("x", "node_modules/x", "MIT")))
     assert r.returncode == 2
+
+def test_allowlist_padrao_aceita_public_domain():
+    r = run(["npm", "--allow", ALLOW_PADRAO], npm_json(("jsonify", "node_modules/jsonify", "Public Domain")))
+    assert r.returncode == 0, r.stdout
