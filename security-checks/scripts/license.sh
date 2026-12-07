@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Checagem de licença por subprojeto. FALHA FECHADO: nunca fica verde sem ter inventariado o que o repo declara.
 #   license.sh detect <raiz>                       -> node=,python=,go=,flutter= (true|false)
-#   license.sh check <raiz> <allowlist> <extras> [pythons] -> roda as ferramentas e falha se algo estiver fora
+#   license.sh check <raiz> <allowlist> <extras> [pythons] [excecoes] -> roda as ferramentas e falha se algo estiver fora
 #   license.sh pyversions <pythons>                -> versões para o setup-python (formato do $GITHUB_OUTPUT)
 #   license.sh pyfiltro <nome-de-arquivo> [dir]    -> skip|install (arquivos requirements de dev/test são pulados)
 #   license.sh npmwalk <raiz>                      -> inventário JSON do node_modules (sem rede, sem instalar)
 # Extras: SPDX separados por ';' (license.extra_allowed do repo, já validado por config.sh).
 # Pythons: caminho=versão separados por ';' (license.python do repo, já validado por config.sh).
+# Excecoes: JSON numa linha (license.exceptions do repo, já validado por config.sh); valem no npm/yarn e no Python.
 # Nada do repo escaneado é executado via eval/source; o npm/yarn rodam com --ignore-scripts.
 # Importante: dentro de `if f` / `f || ...` o `set -e` NÃO vale, então toda função usada assim
 # tem `|| return 1` explícito depois de cada comando que importa.
@@ -212,8 +213,15 @@ SYS_PY="$(command -v python3 || true)"
 export YARN_IGNORE_PATH=1          # ignora `yarn-path` do .yarnrc
 export npm_config_git=git          # ignora `git=./programa` do .npmrc (e as flags --git=git abaixo)
 integridade || { resumo "❌ licença: verificador alterado durante o job"; exit 1; }
-allowfile="${3:?}"; extras="${4:-}"; pythons="${5:-}"
+allowfile="${3:?}"; extras="${4:-}"; pythons="${5:-}"; excecoes="${6:-}"
 py_spec_ok "$pythons" || { echo "license.python malformado" >&2; exit 2; }
+# Exceções casadas por qualquer subprojeto vão para $usadas; as que sobram saem como aviso uma vez só, no fim.
+exc_args=(); usadas=""
+if [ -n "$excecoes" ]; then
+  "$SYS_PY" -I -S "$here/licenses.py" mortas --excecoes "$excecoes" >/dev/null || exit 2
+  usadas="$(mktemp)"
+  exc_args=(--excecoes "$excecoes" --usadas "$usadas")
+fi
 allow="$(grep -vE '^[[:space:]]*(#|$)' "$allowfile" | paste -sd ';' -)"
 # Pacotes npm sem licença no package.json, mas com licença no registry (ver o próprio arquivo). Vazio = sem lista.
 conhecidos="$(dirname "$allowfile")/license-known.txt"
@@ -265,7 +273,8 @@ $w"; done
   integridade || { rm -f "$inv"; return 1; }
   node "$here/npmwalk.js" "$d" ${margs[@]+"${margs[@]}"} ${wargs[@]+"${wargs[@]}"} > "$inv" || { rm -f "$inv"; return 1; }
   integridade || { rm -f "$inv"; return 1; }
-  "$SYS_PY" -I -S "$here/licenses.py" npm --allow "$allow" --conhecidos "$conhecidos" < "$inv" || { rm -f "$inv"; return 1; }
+  "$SYS_PY" -I -S "$here/licenses.py" npm --allow "$allow" --conhecidos "$conhecidos" ${exc_args[@]+"${exc_args[@]}"} < "$inv" \
+    || { rm -f "$inv"; return 1; }
   rm -f "$inv"
 }
 
@@ -413,7 +422,7 @@ py_checar() { # $1 = dir do projeto, $2 = dir temporário (já criado), $3 = int
   [ "$("$SYS_PY" -I -S -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$inv")" -gt 0 ] \
     || { msg "python: $(rel "$d") declara dependências, mas o inventário veio vazio"; return 1; }
   integridade || return 1
-  "$SYS_PY" -I -S "$here/licenses.py" pip --allow "$allow" < "$inv"
+  "$SYS_PY" -I -S "$here/licenses.py" pip --allow "$allow" ${exc_args[@]+"${exc_args[@]}"} < "$inv"
 }
 
 PY_USADOS="|"
@@ -486,6 +495,20 @@ while IFS= read -r ps; do
     || { resumo "❌ licença: $(rel "$d") (flutter)"; falhou=1; }
   checados=$((checados+1))
 done < <(achar pubspec.yaml)
+
+# Exceção sem pacote que case: só aviso, pelo mesmo motivo do license.python (o arquivo vem da base).
+if [ -n "$excecoes" ]; then
+  if integridade && mortas="$("$SYS_PY" -I -S "$here/licenses.py" mortas --excecoes "$excecoes" --usadas "$usadas")"; then
+    while IFS= read -r e; do
+      [ -n "$e" ] || continue
+      echo "::warning::license.exceptions: $e não casou com nenhum pacote; a entrada não tem efeito"
+      resumo "⚠️ license.exceptions: $e não casou com nenhum pacote; a entrada não tem efeito"
+    done <<< "$mortas"
+  else
+    resumo "❌ licença: não consegui conferir as exceções de license.exceptions"; falhou=1
+  fi
+  rm -f "$usadas"
+fi
 
 [ "$checados" -gt 0 ] || resumo "Nenhum subprojeto com dependências: nada a verificar."
 exit $falhou

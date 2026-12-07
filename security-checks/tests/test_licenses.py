@@ -310,3 +310,75 @@ def test_conhecidos_invalido_falha(tmp_path):
     lista.write_text("pause MIT\n")
     r = run(["npm", "--allow", ALLOW, "--conhecidos", str(lista)], npm_json(("x", "node_modules/x", "MIT")))
     assert r.returncode == 2
+
+# ---------- license.exceptions ----------
+JSONIFY = [{"package": "jsonify", "version": "0.0.1", "reason": "código morto: só carrega sem JSON nativo"}]
+
+def exc(itens=JSONIFY):
+    return json.dumps(itens)
+
+def jsonify_npm(versao="0.0.1", licenca="Public Domain", caminho="node_modules/jsonify"):
+    return json.dumps([{"Name": "jsonify", "Version": versao, "Path": caminho, "License": licenca}])
+
+def test_excecao_aceita_o_pacote_listado_e_avisa():
+    assert run(["npm", "--allow", ALLOW_PADRAO], jsonify_npm()).returncode == 1
+    r = run(["npm", "--allow", ALLOW_PADRAO, "--excecoes", exc()], jsonify_npm())
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert '::warning::license.exceptions: jsonify@0.0.1 ("Public Domain") aceito pela exceção: código morto' in r.stdout
+
+def test_excecao_nao_vale_para_outra_versao():
+    r = run(["npm", "--allow", ALLOW_PADRAO, "--excecoes", exc()], jsonify_npm(versao="0.0.2"))
+    assert r.returncode == 1
+    assert "jsonify 0.0.2" in r.stdout
+    assert "::warning::" not in r.stdout
+
+def test_excecao_nao_vale_para_licenca_negada():
+    for lic in ("GPL-3.0-only", "GPL-2.0", "AGPL-3.0-or-later", "SSPL-1.0", "GPL", "AGPL", "GPLv3",
+                "GNU General Public License v3 (GPLv3)", "GNU General Public License", "MIT AND GPL-3.0"):
+        r = run(["npm", "--allow", ALLOW_PADRAO, "--excecoes", exc()], jsonify_npm(licenca=lic))
+        assert r.returncode == 1, lic
+        assert "license.exceptions não vale" in r.stdout, lic
+        assert "::warning::" not in r.stdout, lic
+
+def test_excecao_vale_para_lgpl_e_sem_licenca():
+    # LGPL é copyleft fraco (não é NEGADA); sem licença nenhuma, a exceção vem antes do "sem licença declarada"
+    for lic in ("LGPL-2.1", "GNU Lesser General Public License v3 (LGPLv3)", "", "WTFPL"):
+        r = run(["npm", "--allow", ALLOW, "--excecoes", exc()], jsonify_npm(licenca=lic))
+        assert r.returncode == 0, (lic, r.stdout)
+
+def test_excecao_npm_exige_o_pacote_no_proprio_caminho():
+    r = run(["npm", "--allow", ALLOW_PADRAO, "--excecoes", exc()], jsonify_npm(caminho="node_modules/outro"))
+    assert r.returncode == 1
+
+def test_excecao_pip():
+    itens = [{"package": "Foo_Bar", "version": "2.0", "reason": "motivo"}]
+    entrada = json.dumps([{"Name": "Foo_Bar", "Version": "2.0", "License": "Proprietary"}])
+    assert run(["pip", "--allow", ALLOW], entrada).returncode == 1
+    assert run(["pip", "--allow", ALLOW, "--excecoes", exc(itens)], entrada).returncode == 0
+
+def test_excecao_motivo_com_porcento_e_escapado():
+    itens = [{"package": "jsonify", "version": "0.0.1", "reason": "100% morto"}]
+    r = run(["npm", "--allow", ALLOW_PADRAO, "--excecoes", exc(itens)], jsonify_npm())
+    assert r.returncode == 0
+    assert "100%25 morto" in r.stdout
+
+def test_excecao_malformada_sai_com_2():
+    base = {"package": "jsonify", "version": "0.0.1", "reason": "motivo"}
+    ruins = ["{}", "nao-json", json.dumps([dict(base, reason="  ")]), json.dumps([{"package": "jsonify", "version": "0.0.1"}]),
+             json.dumps([dict(base, extra="x")]), json.dumps([base, base])]
+    ruins += [json.dumps([dict(base, version=v)]) for v in ("^0.0.1", "~0.0.1", ">=0.0.1", "0.x", "*", "latest", "0.0.1 || 0.0.2", "")]
+    ruins += [json.dumps([dict(base, package=p)]) for p in ("", "a b", "../x", "@Escopo/x", "x;y")]
+    for e in ruins:
+        r = run(["npm", "--allow", ALLOW, "--excecoes", e], jsonify_npm())
+        assert r.returncode == 2, e
+
+def test_mortas_lista_so_as_que_nao_casaram(tmp_path):
+    itens = JSONIFY + [{"package": "left-pad", "version": "1.3.0", "reason": "motivo"}]
+    usadas = tmp_path / "usadas.txt"
+    r = run(["npm", "--allow", ALLOW_PADRAO, "--excecoes", exc(itens), "--usadas", str(usadas)], jsonify_npm())
+    assert r.returncode == 0, r.stdout
+    assert usadas.read_text() == "jsonify@0.0.1\n"
+    r = run(["mortas", "--excecoes", exc(itens), "--usadas", str(usadas)])
+    assert r.returncode == 0
+    assert r.stdout == "left-pad@1.3.0\n"
+    assert run(["mortas", "--excecoes", exc(itens)]).stdout == "jsonify@0.0.1\nleft-pad@1.3.0\n"

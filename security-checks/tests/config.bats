@@ -9,6 +9,7 @@ cfg() { cat > "$REPO/.github/security-checks.yml"; }
   run bash "$SCRIPT" "$REPO"
   [ "$status" -eq 0 ]
   [[ "$output" == *"config_present=false"* ]] || return 1
+  [[ "$output" == *"license_exceptions="* ]] || return 1
   [[ "$output" == *"skip="* ]] || return 1
 }
 
@@ -355,4 +356,84 @@ EOT
     run bash "$SCRIPT" "$REPO"
     [ "$status" -eq 2 ] || { echo "passou: $c"; return 1; }
   done
+}
+
+@test "license.exceptions: emite JSON numa linha, com motivo que tem ; e =" {
+  cfg <<'EOT'
+version: 1
+license:
+  exceptions:
+    - package: jsonify
+      version: "0.0.1"
+      reason: "Public Domain; código morto (só carrega sem JSON nativo), a=b"
+    - package: "@scope/pkg.x"
+      version: 1.2.3-rc.1
+      reason: escopo npm
+EOT
+  run bash "$SCRIPT" "$REPO"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'license_exceptions=[{"package":"jsonify","version":"0.0.1","reason":"Public Domain; código morto (só carrega sem JSON nativo), a=b"},{"package":"@scope/pkg.x","version":"1.2.3-rc.1","reason":"escopo npm"}]'* ]] || return 1
+  [ "$(printf '%s\n' "$output" | grep -c '^license_exceptions=')" -eq 1 ]
+}
+
+@test "license.exceptions ausente: license_exceptions vazio" {
+  printf 'version: 1\nlicense:\n  extra_allowed: ["MPL-2.0"]\n' > "$REPO/.github/security-checks.yml"
+  run bash "$SCRIPT" "$REPO"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\nlicense_exceptions=\n'* ]] || return 1
+}
+
+@test "license.exceptions: sem reason, reason em branco e sem package falham" {
+  for item in '{package: jsonify, version: "0.0.1"}' '{package: jsonify, version: "0.0.1", reason: "  "}' \
+    '{version: "0.0.1", reason: "motivo"}' '{package: jsonify, reason: "motivo"}'; do
+    printf 'version: 1\nlicense:\n  exceptions:\n    - %s\n' "$item" > "$REPO/.github/security-checks.yml"
+    run bash "$SCRIPT" "$REPO"
+    [ "$status" -eq 2 ] || { echo "aceitou: $item"; return 1; }
+    [[ "$output" == *"license.exceptions"* ]] || return 1
+  done
+}
+
+@test "license.exceptions: versão com range, curinga ou sem aspas falha" {
+  for v in '"^0.0.1"' '"~0.0.1"' '">=0.0.1"' '"0.0.x"' '"0.X"' '"*"' '"latest"' '"0.0.1 || 0.0.2"' '"1.0.0 - 2.0.0"' '""' '1.0'; do
+    printf 'version: 1\nlicense:\n  exceptions:\n    - {package: jsonify, version: %s, reason: motivo}\n' "$v" > "$REPO/.github/security-checks.yml"
+    run bash "$SCRIPT" "$REPO"
+    [ "$status" -eq 2 ] || { echo "aceitou: $v"; return 1; }
+    [[ "$output" == *"version"* ]] || return 1
+  done
+}
+
+@test "license.exceptions: package inválido falha" {
+  for p in '"a b"' '"../x"' '"@Escopo/x"' '"x;y"' '"@scope/"' '"-x"' '""'; do
+    printf 'version: 1\nlicense:\n  exceptions:\n    - {package: %s, version: "1.0.0", reason: motivo}\n' "$p" > "$REPO/.github/security-checks.yml"
+    run bash "$SCRIPT" "$REPO"
+    [ "$status" -eq 2 ] || { echo "aceitou: $p"; return 1; }
+    [[ "$output" == *"package"* ]] || return 1
+  done
+}
+
+@test "license.exceptions: item repetido, chave desconhecida e tipos errados falham" {
+  cfg <<'EOT'
+version: 1
+license:
+  exceptions:
+    - {package: jsonify, version: "0.0.1", reason: um}
+    - {package: jsonify, version: "0.0.1", reason: dois}
+EOT
+  run bash "$SCRIPT" "$REPO"
+  [ "$status" -eq 2 ]; [[ "$output" == *"repetido: jsonify@0.0.1"* ]] || return 1
+  for c in 'exceptions: {package: jsonify}' 'exceptions: ["jsonify@0.0.1"]' \
+    'exceptions: [{package: jsonify, version: "0.0.1", reason: x, licenca: MIT}]' \
+    'exceptions: [{package: [jsonify], version: "0.0.1", reason: x}]'; do
+    printf 'version: 1\nlicense:\n  %s\n' "$c" > "$REPO/.github/security-checks.yml"
+    run bash "$SCRIPT" "$REPO"
+    [ "$status" -eq 2 ] || { echo "aceitou: $c"; return 1; }
+    [[ "$output" == *"license.exceptions"* ]] || return 1
+  done
+}
+
+@test "license.exceptions: quebra de linha no motivo falha" {
+  printf 'version: 1\nlicense:\n  exceptions:\n    - {package: jsonify, version: "0.0.1", reason: "a\\nlicense_extra=GPL-3.0"}\n' > "$REPO/.github/security-checks.yml"
+  run bash "$SCRIPT" "$REPO"
+  [ "$status" -eq 2 ]
+  [[ "$output" != *"license_extra=GPL"* ]] || return 1
 }
