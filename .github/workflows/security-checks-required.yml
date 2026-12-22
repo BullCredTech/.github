@@ -183,6 +183,26 @@ jobs:
           # --exclude: o diretório .org-security (scripts centrais) não é código do repo e não é rastreado pelo git.
           args: semgrep ci --config=auto --no-suppress-errors --exclude=.org-security ${{ needs.prepare.outputs.semgrep_extra }}
 
+  # Modo aviso: nada aqui reprova o PR. Para ligar o bloqueio, trocar MODO para `bloqueio` e tirar o
+  # continue-on-error.
+  actions-pin:
+    name: 'org-security / actions-pin'
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Limpar .org-security (um PR pode ter um diretório com esse nome)
+        run: rm -rf .org-security
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { repository: BullCredTech/.github, ref: '${{ needs.prepare.outputs.central_sha }}', path: .org-security, persist-credentials: false }
+      - name: Actions incluídas ou alteradas com SHA e versão
+        env:
+          MODO: aviso
+        run: python3 -I -S .org-security/security-checks/scripts/actions_pin.py "$BASE_SHA" "$HEAD_SHA" "$MODO"
+
   trivy:
     name: 'org-security / trivy'
     needs: prepare
