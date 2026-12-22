@@ -222,6 +222,8 @@ Uma tag ou branch pode passar a apontar para outro código, que rodaria no pipel
 
 ### Exceções
 
-O check não pode ser desligado por repo. A única exceção é a Action de um repositório que não publica tag: ela entra em `security-checks/actions-pin-exceptions.txt`, deste repo, com o motivo escrito, por PR com revisão de segurança. A exceção vale para toda a organização e dispensa **só a versão no comentário**; o SHA completo continua obrigatório.
+O check não pode ser desligado por repo. A única exceção é a Action de um repositório que não publica tag: ela entra em `security-checks/actions-pin-exceptions.txt`, deste repo, com a data de revisão e o motivo, por PR com revisão de segurança. A exceção vale para toda a organização e dispensa **só a versão no comentário**; o SHA completo continua obrigatório.
+
+Na data de revisão, o item é renovado ou sai da lista. Se ela passar, a exceção ainda vale, mas o check avisa em quem a usa. O item do próprio `.github` é temporário: o certo é este repo publicar tag e sair da lista.
 
 Para achar o SHA de uma versão, no repositório oficial da Action: `gh api repos/<dono>/<repo>/commits/<tag> --jq .sha`.

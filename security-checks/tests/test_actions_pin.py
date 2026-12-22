@@ -14,7 +14,7 @@ WF = ".github/workflows/ci.yml"
 def repo(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(ap, "consultar_tags", lambda r: TAGS[r])
-    exc = tmp_path / "excecoes.txt"; exc.write_text("# nota\n\nOrg/Sem-Tags  nunca publicou tag\n")
+    exc = tmp_path / "excecoes.txt"; exc.write_text("# nota\n\nOrg/Sem-Tags  2999-12-31  nunca publicou tag\n")
     monkeypatch.setattr(ap, "EXCECOES", exc)
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "resumo.md"))
     git("init", "-q", "-b", "main")
@@ -122,10 +122,20 @@ def test_os_que_bloqueiam_vem_primeiro(repo, capsys):
 
 def test_lista_central_de_excecoes_e_valida_e_exige_motivo(tmp_path):
     assert "bullcredtech/.github" in ap.ler_excecoes(ap.EXCECOES)
-    for ruim in ("org/acao\n", "org/acao  curto\n", "org/*  motivo bem escrito\n"):
+    for ruim in ("org/acao\n", "org/acao  2999-12-31  curto\n", "org/*  2999-12-31  motivo bem escrito\n",
+                 "org/acao  motivo sem a data de revisão\n", "org/acao  2027-02-30  data que não existe\n"):
         f = tmp_path / "e.txt"; f.write_text(ruim)
         with pytest.raises(ap.Falha):
             ap.ler_excecoes(f)
+
+
+def test_excecao_vencida_so_avisa_e_o_sha_continua_obrigatorio(repo, capsys):
+    ap.EXCECOES.write_text("org/sem-tags  2020-01-31  nunca publicou tag\n")
+    escrever(WF, com(f"      - uses: org/sem-tags@{A}"))
+    rc, out = rodar(capsys, "bloqueio")
+    assert rc == 0 and "venceu em 31/01/2020" in out
+    escrever(WF, com("      - uses: org/sem-tags@main"))
+    assert rodar(capsys, "bloqueio")[0] == 1
 
 
 def test_action_composta_conta_e_outros_yaml_nao(repo, capsys):

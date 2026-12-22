@@ -19,6 +19,7 @@ Não olha Action local (`./`) nem imagem `docker://`.
 
 As exceções vêm do diretório central, nunca do repo do PR: um repo não cria a própria saída.
 """
+import datetime
 import os
 import pathlib
 import re
@@ -74,15 +75,16 @@ def linhas_adicionadas(base, head):
 
 
 def ler_excecoes(caminho):
-    """Os repos que podem ficar sem versão no comentário. Entrada sem motivo invalida o arquivo."""
-    repos = set()
+    """{repo: data de revisão} de quem pode ficar sem versão no comentário. Entrada incompleta invalida o arquivo."""
+    repos = {}
     for i, linha in enumerate(caminho.read_text(encoding="utf-8").splitlines(), 1):
         if not linha.strip() or linha.startswith("#"):
             continue
-        repo, _, motivo = linha.partition(" ")
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or len(motivo.strip()) < 10:
-            raise Falha(f"{caminho.name}, linha {i}: use `dono/repo  motivo` (motivo com pelo menos 10 caracteres)")
-        repos.add(repo.lower())
+        m = re.fullmatch(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\s+(\d{4}-\d{2}-\d{2})\s+(\S.{9,})", linha.rstrip())
+        try:
+            repos[m[1].lower()] = datetime.date.fromisoformat(m[2])
+        except (TypeError, ValueError):
+            raise Falha(f"{caminho.name}, linha {i}: use `dono/repo  AAAA-MM-DD  motivo` (motivo com pelo menos 10 caracteres)")
     return repos
 
 
@@ -116,7 +118,7 @@ def versao_do_sha(tags, sha):
     return next((t for t, s in sorted((tags or {}).items()) if s == sha and COMPLETA.match(t)), None)
 
 
-def avaliar(valor, resto, tags_de, excecoes=frozenset()):
+def avaliar(valor, resto, tags_de, excecoes={}):
     """(bloqueia, mensagem) para um `uses:`, ou None se está certo."""
     if valor.startswith(("./", "docker://")):
         return None
@@ -130,8 +132,10 @@ def avaliar(valor, resto, tags_de, excecoes=frozenset()):
         dica = f"@{sha} # {versao_do_sha(tags, sha) or ref}" if sha else "@<SHA de 40 caracteres> # vX.Y.Z"
         return True, f"{valor} não está fixada por SHA: use {dica}"
     v = VERSAO.match(resto)
-    if not v and repo.lower() in excecoes:
-        return None
+    if not v and (revisao := excecoes.get(repo.lower())):
+        if revisao >= datetime.date.today():
+            return None
+        return False, f"a exceção de {repo} venceu em {revisao:%d/%m/%Y}: avise a frente de segurança para renovar ou tirar da lista"
     tags = tags_de(repo)
     certa = versao_do_sha(tags, ref)
     if not v:
