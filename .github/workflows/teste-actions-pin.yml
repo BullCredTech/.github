@@ -1,0 +1,17 @@
+# TESTE do check actions-pin (ENG-19). Não mergear: este PR será fechado.
+name: teste-actions-pin
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  exemplo:
+    runs-on: ubuntu-latest
+    steps:
+      # certo: SHA completo e versão no comentário
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      # errado: por tag
+      - uses: actions/checkout@v6
+      # errado: SHA sem a versão no comentário
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+      # errado: a versão do comentário não é a do SHA
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v7.0.1
