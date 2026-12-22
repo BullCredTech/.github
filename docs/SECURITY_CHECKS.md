@@ -8,12 +8,13 @@ Um único workflow, `security-checks-required.yml` (neste repo, `.github`), é i
 
 Os scripts ficam em `security-checks/` e são testados em PRs deste repo (`security-checks-selftest.yml`). Mudanças no workflow, nos scripts e neste documento passam pelo CODEOWNERS (time `devops`).
 
-O workflow roda nos eventos `pull_request` e `merge_group`, e tem um job de preparação (`org-security / prepare`) e quatro checks:
+O workflow roda nos eventos `pull_request` e `merge_group`, e tem um job de preparação (`org-security / prepare`) e cinco checks:
 
 | Job | Ferramenta | Versão | Bloqueia quando |
 |---|---|---|---|
 | `org-security / gitleaks` | Gitleaks, binário com checksum conferido | 8.30.1 | acha segredo no histórico do PR (saída com `--redact`) |
 | `org-security / semgrep` | Semgrep, imagem fixada por digest, `semgrep ci --config=auto` | 1.162.0 | acha problema novo em relação à branch de destino, sem suprimir erros |
+| `org-security / actions-pin` | `actions_pin.py` deste repo | n/a | **por enquanto só avisa**: Action incluída ou alterada no PR sem SHA ou sem a versão certa no comentário (seção 10) |
 | `org-security / trivy` | Trivy (action fixada por SHA), scan do sistema de arquivos | v0.36.0 da action | acha vulnerabilidade `CRITICAL` ou `HIGH` com correção disponível, ou segredo (scanners padrão do scan de sistema de arquivos) |
 | `org-security / license` | `license.sh` e scripts deste repo | n/a | acha dependência de produção com licença fora da lista permitida (seção 7) |
 
@@ -27,7 +28,7 @@ Re-rodar o check de um PR reusa o commit e a base do evento original: não atual
 
 ## 2. PR só de documentação
 
-Se o PR mexe **só em documentação**, Semgrep, Trivy e licença são pulados (com uma linha no resumo do job). **O Gitleaks roda sempre.**
+Se o PR mexe **só em documentação**, Semgrep, Trivy e licença são pulados (com uma linha no resumo do job). **O Gitleaks e o `actions-pin` rodam sempre.**
 
 Um arquivo conta como documentação se a extensão (sem diferenciar maiúsculas) é uma destas: `md`, `txt`, `rst`, `adoc`, `png`, `jpg`, `jpeg`, `gif`, `svg`, `webp`, `pdf`, `drawio`, `puml` **e**:
 
@@ -101,7 +102,7 @@ Regras de validação (arquivo inválido reprova os checks, com a causa na anota
 - `license.exceptions`: lista de itens com `ecosystem`, `package`, `version`, `license` e `reason`, os cinco obrigatórios e em texto. `ecosystem` é `npm` ou `pypi`. `package` é o nome exato do pacote, como aparece no log do check: começa com letra ou dígito e tem só `A-Z a-z 0-9 . _ -`, até 214 caracteres; só no `npm` pode ter escopo (`@escopo/nome`, escopo em minúsculas). `version` é a versão **exata**, **entre aspas** (sem aspas, o YAML lê `1.0` como número): começa com dígito e tem só `A-Z a-z 0-9 . + -`, sem segmento `x`/`X`. Range e curinga (`^1.0.0`, `~1.0`, `>=1`, `1.x`, `*`, `latest`, `1 || 2`) são recusados. `license` é a licença declarada pelo pacote, como aparece no log, até 200 caracteres; vazia, `UNKNOWN`, `n/a`, `none` ou `SEE LICENSE IN ...` são recusadas. `reason` não pode ser vazio nem só espaço. Cada trio `ecosystem`+`package`+`version` aparece uma vez só. Seção 7;
 - `license.python`: lista de itens com `path` e `version`, os dois obrigatórios. `path` é o diretório do projeto Python como aparece no resumo do job, relativo à raiz do repo (ou `.` para a própria raiz), com segmentos literais (`A-Z a-z 0-9 . _ -`), sem `/` inicial ou final, sem `*` e sem segmento `.` ou `..`; cada `path` aparece uma vez só. `version` vai **entre aspas** e vai de `"3.9"` a `"3.14"` (sem aspas, o YAML lê `3.10` como o número `3.1`). Seção 7;
 - `semgrep.extra_configs`: só regras do registro, no formato `p/...` ou `r/...`, com até 100 caracteres, sem `..` e sem barra no final (nada de opções ou caminhos locais);
-- `skip`: lista de itens com `check` (`semgrep`, `trivy` ou `license`) e `reason` com **pelo menos 10 caracteres que não sejam espaço**. **`gitleaks` não pode ser desligado.** Entradas repetidas são unificadas.
+- `skip`: lista de itens com `check` (`semgrep`, `trivy` ou `license`) e `reason` com **pelo menos 10 caracteres que não sejam espaço**. **`gitleaks` e `actions-pin` não podem ser desligados.** Entradas repetidas são unificadas.
 
 Um `skip` desliga o check inteiro naquele repo; prefira `license.exceptions` (um pacote numa versão), `license.extra_allowed` (uma licença específica) ou `docs_paths` quando bastar.
 
@@ -192,3 +193,35 @@ O job **não executa código do repo**: não roda `npm`/`yarn` com scripts, não
 ## 9. Se o download de uma ferramenta falhar
 
 Instalações de ferramentas (Gitleaks, Trivy, imagens, pacotes) podem falhar por indisponibilidade momentânea. Rode o job de novo. Se persistir, avise o time `devops`; não desligue o check no PR.
+
+## 10. Actions fixadas por SHA (`actions-pin`)
+
+Toda Action e todo workflow reutilizável que o PR inclui ou altera deve usar o SHA completo do commit, com a versão no comentário:
+
+```yaml
+uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+```
+
+Uma tag ou branch pode passar a apontar para outro código, que rodaria no pipeline com acesso às credenciais; o SHA, não. O comentário diz a quem revisa qual versão é aquela, e o check confere no GitHub se a versão é mesmo a do SHA.
+
+**Hoje o check está em modo aviso: nunca reprova o PR.** Os avisos aparecem na linha, na aba "Files changed", e no resumo do job.
+
+| Situação | Exemplo | Com o bloqueio ligado |
+|---|---|---|
+| Tag, branch ou SHA incompleto | `actions/checkout@v6` | reprova |
+| SHA sem versão no comentário | `@d23441a... # main` | reprova |
+| Versão completa que não existe ou não aponta para o SHA | `# v7.0.1` no SHA da v6.1.0 | reprova |
+| Versão curta no comentário | `# v6` | só avisa: a tag curta anda, e o SHA continua certo |
+| Não deu para consultar as tags | GitHub fora do ar | só avisa |
+
+- Olha só as linhas adicionadas em `.github/workflows/*.yml` e em qualquer `action.yml` (e `.yaml`). O que já estava no repo não é cobrado.
+- Compara a partir do merge-base: um PR atrasado não é cobrado pelo que a branch de destino mudou depois.
+- Não olha Action local (`uses: ./...`). Imagem `docker://` fica fora do escopo por enquanto.
+- O Semgrep continua reprovando Action por tag ou branch nos `steps`, inclusive durante o modo aviso.
+- Lê o arquivo linha a linha, sem interpretar o YAML: um mapa entre chaves quebrado em várias linhas pode esconder um `uses:` que não comece a linha.
+
+### Exceções
+
+O check não pode ser desligado por repo. A única exceção é a Action de um repositório que não publica tag: ela entra em `security-checks/actions-pin-exceptions.txt`, deste repo, com o motivo escrito, por PR com revisão de segurança. A exceção vale para toda a organização e dispensa **só a versão no comentário**; o SHA completo continua obrigatório.
+
+Para achar o SHA de uma versão, no repositório oficial da Action: `gh api repos/<dono>/<repo>/commits/<tag> --jq .sha`.
