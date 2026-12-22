@@ -83,7 +83,9 @@ def test_bloqueia_e_no_modo_aviso_so_avisa(repo, capsys, linha, trecho):
     assert cod == 1 and f"::error file={WF},line=5::" in out and trecho in out
     cod, out = rodar(capsys, "aviso")
     assert cod == 0 and f"::warning file={WF},line=5::" in out and "::error" not in out
-    assert "vai bloquear" in out and "⛔" in (repo / "resumo.md").read_text()
+    assert f"só um aviso; a partir de {ap.DATA_BLOQUEIO} vai bloquear o merge" in out
+    resumo = (repo / "resumo.md").read_text()
+    assert "⛔" in resumo and f"A partir de {ap.DATA_BLOQUEIO}" in resumo
 
 
 @pytest.mark.parametrize("linha,trecho", [

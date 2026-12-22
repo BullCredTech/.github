@@ -41,6 +41,8 @@ VERSAO = re.compile(r"[^#]*\s#\s*(v?\d[0-9A-Za-z.+-]*)")
 CURTA = re.compile(r"v?\d+(?:\.\d+)?")
 COMPLETA = re.compile(r"v?\d+\.\d+\.\d+")
 TENTATIVAS = 3
+# Só o texto do aviso usa a data. Quem liga o bloqueio é o MODO, no workflow.
+DATA_BLOQUEIO = "12/01/2027"
 
 
 class Falha(Exception):
@@ -185,10 +187,10 @@ def main(argv):
     achados.sort(key=lambda a: not a[2])
     resumo = ["### Actions fixadas por SHA", ""]
     if modo == "aviso":
-        resumo += ["Por enquanto este check só avisa. Os itens marcados com ⛔ vão bloquear o merge quando o bloqueio for ligado.", ""]
+        resumo += [f"**Por enquanto é só um aviso. A partir de {DATA_BLOQUEIO}, os itens marcados com ⛔ vão bloquear o merge.**", ""]
     for arquivo, n, bloqueia, msg in achados:
         nivel = "error" if bloqueia and modo == "bloqueio" else "warning"
-        futuro = " (vai bloquear quando o bloqueio for ligado)" if bloqueia and modo == "aviso" else ""
+        futuro = f" (por enquanto é só um aviso; a partir de {DATA_BLOQUEIO} vai bloquear o merge)" if bloqueia and modo == "aviso" else ""
         print(f"::{nivel} file={seguro(arquivo, True)},line={n}::{seguro(msg)}{futuro}")
         limpo = seguro(f"{arquivo}:{n} {msg}").replace("`", "'")
         resumo.append(f"- {'⛔' if bloqueia else '⚠️'} `{limpo}`")

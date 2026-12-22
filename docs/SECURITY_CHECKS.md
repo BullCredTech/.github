@@ -204,7 +204,7 @@ uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
 Uma tag ou branch pode passar a apontar para outro código, que rodaria no pipeline com acesso às credenciais; o SHA, não. O comentário diz a quem revisa qual versão é aquela, e o check confere no GitHub se a versão é mesmo a do SHA.
 
-**Hoje o check está em modo aviso: nunca reprova o PR.** Os avisos aparecem na linha, na aba "Files changed", e no resumo do job.
+**Hoje o check está em modo aviso: nunca reprova o PR. A partir de 12/01/2027 ele passa a bloquear o merge.** Os avisos aparecem na linha, na aba "Files changed", e no resumo do job.
 
 | Situação | Exemplo | Com o bloqueio ligado |
 |---|---|---|
