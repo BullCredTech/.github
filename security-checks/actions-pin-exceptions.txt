@@ -1,4 +1,7 @@
 # Exceções do check actions-pin: Actions de repositórios que não publicam tag.
 # A exceção dispensa SÓ a versão no comentário. O SHA completo continua obrigatório.
-# Uma por linha: dono/repo, espaço e o motivo (obrigatório). Mudança aqui passa por revisão de segurança.
-BullCredTech/.github  Workflows reutilizáveis da própria org; o repositório não publica tags
+# Uma por linha: dono/repo, data de revisão (AAAA-MM-DD) e motivo, separados por espaço.
+# Na data, quem cuida da lista renova com o motivo ou tira o item. Vencida, a exceção ainda vale, mas o check avisa.
+
+# Temporária: o certo é o .github passar a publicar tag e sair desta lista.
+BullCredTech/.github  2027-03-31  Workflows reutilizáveis da própria org; o repositório ainda não publica tags
